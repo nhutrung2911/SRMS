@@ -1,6 +1,6 @@
 import math
 from datetime import datetime, timedelta, date
-from typing import Optional
+import numpy as np
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 from sqlalchemy import desc, func, case
@@ -19,75 +19,125 @@ def get_forecast(
     if period == "next7":
         k_days = 7
     elif period == "nextMonth":
-        k_days = 30
+        next_month = (date.today().replace(day=28) + timedelta(days=4)).replace(day=1)
+        following = (next_month.replace(day=28) + timedelta(days=4)).replace(day=1)
+        k_days = (following - next_month).days
     else:
         k_days = 30
 
-    history_rows = db.query(RevenueDaily).order_by(desc(RevenueDaily.date)).limit(30).all()
+    # Fetch up to 90 historical daily records to capture Day-of-Week seasonality + linear/EWMA momentum
+    history_rows = db.query(RevenueDaily).order_by(desc(RevenueDaily.date)).limit(60).all()
     history_rows.reverse()
 
-    revenues = [float(r.total_revenue or 0) for r in history_rows]
+    revenues = np.array([float(r.total_revenue or 0) for r in history_rows], dtype=float)
     n = len(revenues)
 
-    sma = sum(revenues) / n if n > 0 else 0.0
+    if n == 0:
+        return {
+            "period": period,
+            "summary": {"expected": 0, "low": 0, "high": 0, "trend": None},
+            "data": [],
+            "model": "Seasonal EWMA"
+        }
 
-    std_dev = 0.0
-    if n >= 2:
-        variance = sum((v - sma) ** 2 for v in revenues) / (n - 1)
-        std_dev = math.sqrt(variance)
+    # Exponentially Weighted Baseline (gives higher weight to recent 14-30 days)
+    recent_slice = revenues[-30:] if n >= 30 else revenues
+    weights = np.exp(np.linspace(-1.0, 0.0, len(recent_slice)))
+    weights /= weights.sum()
+    ewma_base = float(np.dot(recent_slice, weights))
 
-    # 90% Confidence Interval: Z = 1.645
-    daily_lower = max(0, round(sma - 1.645 * std_dev))
-    daily_upper = round(sma + 1.645 * std_dev)
-    daily_forecast = round(sma)
+    # Gentle linear trend slope (dampened to avoid unrealistic runaway)
+    slope = 0.0
+    if len(recent_slice) >= 7:
+        x = np.arange(len(recent_slice), dtype=float)
+        poly_slope = float(np.polyfit(x, recent_slice, 1)[0])
+        # Cap daily drift at +/- 1.5% of baseline per day for stability
+        max_drift = ewma_base * 0.015
+        slope = max(-max_drift, min(max_drift, poly_slope * 0.35))
 
-    expected = round(k_days * daily_forecast)
-    low = round(k_days * daily_lower)
-    high = round(k_days * daily_upper)
+    # Multiplicative Day-of-Week Seasonality Factors (Mon=0 .. Sun=6)
+    overall_mean = float(revenues.mean()) if revenues.mean() > 0 else 1.0
+    dow_buckets = {d: [] for d in range(7)}
+    for r in history_rows:
+        dow_buckets[r.date.weekday()].append(float(r.total_revenue or 0))
 
-    prev_rows = db.query(RevenueDaily).order_by(desc(RevenueDaily.date)).offset(k_days).limit(k_days).all()
-    trend = None
-    if len(prev_rows) == k_days:
-        prev_rev = sum(float(r.total_revenue or 0) for r in prev_rows)
-        if prev_rev > 0:
-            trend = round(((expected - prev_rev) / prev_rev) * 100, 1)
+    dow_factors = {}
+    for d in range(7):
+        if dow_buckets[d] and overall_mean > 0:
+            raw_factor = float(np.mean(dow_buckets[d])) / overall_mean
+            # Shrink extreme factors slightly toward 1.0 for robustness
+            dow_factors[d] = 0.3 + 0.7 * max(0.5, min(1.8, raw_factor))
+        else:
+            dow_factors[d] = 1.0
+
+    # Residual standard deviation (for authentic 90% CI = 1.645 * sigma)
+    if len(recent_slice) >= 2:
+        fitted = np.array([
+            ewma_base * dow_factors[history_rows[-(len(recent_slice) - idx)].date.weekday()]
+            for idx in range(len(recent_slice))
+        ])
+        residuals = recent_slice - fitted
+        std_dev = float(np.std(residuals, ddof=1))
+    else:
+        std_dev = 0.0
 
     chart_points = []
-    actual_slice = history_rows[-20:] if len(history_rows) >= 20 else history_rows
+    actual_slice = history_rows[-20:] if n >= 20 else history_rows
     for r in actual_slice:
         chart_points.append({
             "label": r.date.strftime("%b %d"),
             "actual": float(r.total_revenue or 0),
             "forecast": None,
             "lower": None,
-            "upper": None
+            "upper": None,
         })
 
     last_date = actual_slice[-1].date if actual_slice else date.today()
 
+    expected_total = 0.0
+    low_total = 0.0
+    high_total = 0.0
+
     for i in range(1, k_days + 1):
         future_date = last_date + timedelta(days=i)
-        uncertainty = 1 + (i / k_days) * 0.15
-        p_lower = max(0, round(sma - 1.645 * std_dev * uncertainty))
-        p_upper = round(sma + 1.645 * std_dev * uncertainty)
+        seasonal_mult = dow_factors.get(future_date.weekday(), 1.0)
+        day_pred = max(0.0, (ewma_base + slope * i) * seasonal_mult)
+
+        uncertainty = 1.0 + (i / k_days) * 0.20
+        p_lower = max(0, round(day_pred - 1.645 * std_dev * uncertainty))
+        p_upper = round(day_pred + 1.645 * std_dev * uncertainty)
+        p_mid = round(day_pred)
+
+        expected_total += p_mid
+        low_total += p_lower
+        high_total += p_upper
 
         chart_points.append({
             "label": future_date.strftime("%b %d"),
             "actual": None,
-            "forecast": daily_forecast,
+            "forecast": p_mid,
             "lower": p_lower,
-            "upper": p_upper
+            "upper": p_upper,
         })
+
+    # Compare expected vs preceding K historical days
+    prev_rows = db.query(RevenueDaily).order_by(desc(RevenueDaily.date)).limit(k_days).all()
+    trend = None
+    if len(prev_rows) == k_days:
+        prev_rev = sum(float(r.total_revenue or 0) for r in prev_rows)
+        if prev_rev > 0:
+            trend = round(((expected_total - prev_rev) / prev_rev) * 100, 1)
 
     return {
         "period": period,
+        "model": "Seasonal EWMA (Day-of-Week + Momentum)",
         "summary": {
-            "expected": expected,
-            "low": low,
-            "high": high,
-            "trend": trend
+            "expected": round(expected_total),
+            "low": round(low_total),
+            "high": round(high_total),
+            "trend": trend,
         },
-        "data": chart_points
+        "data": chart_points,
     }
 
 @router.get("/insights")
@@ -98,7 +148,6 @@ def get_insights(
     thirty_days_ago = datetime.utcnow() - timedelta(days=30)
     insights = []
 
-    # 1. Inventory risk
     velocities = dict(
         db.query(
             OrderDetail.product_id,
@@ -138,8 +187,27 @@ def get_insights(
                 f"Estimated stockout: ~{days_rem} days at current rate"
             ]
         })
+    elif all_products:
+        fastest = max(all_products, key=lambda item: float(velocities.get(item.id, 0)))
+        sold_cnt = int(velocities.get(fastest.id, 0))
+        vel = round(sold_cnt / 30.0, 2)
+        days_rem = int(fastest.stock_quantity / vel) if vel > 0 else 999
+        insights.append({
+            "id": "INS-INV-01",
+            "type": "inventory",
+            "title": f"Inventory Coverage: {fastest.name}",
+            "description": f"Top-selling SKU {fastest.sku} has {fastest.stock_quantity} units in stock, covering ~{days_rem} days at current demand.",
+            "impact": "medium" if days_rem <= 45 else "low",
+            "action": "Maintain supplier lead-time buffer to avoid unexpected stockouts on best-sellers.",
+            "relatedProduct": str(fastest.id),
+            "evidence": [
+                f"Current stock: {fastest.stock_quantity} units",
+                f"Sales velocity: {vel} units/day ({sold_cnt} sold in 30 days)",
+                f"Estimated coverage: ~{days_rem} days"
+            ]
+        })
 
-    # 2. Pricing opportunity
+    # 2. Pricing / Dead-stock opportunity
     slow_p = None
     for p in all_products:
         sold = float(velocities.get(p.id, 0))
@@ -160,7 +228,7 @@ def get_insights(
             "title": f"Pricing Opportunity: {p_obj.name}",
             "description": f"Product {p_obj.sku} has high inventory ({p_obj.stock_quantity} units) and low sales velocity ({vel}/day). Margin remains healthy at {margin}%.",
             "impact": "medium",
-            "action": "Consider a 5–8% price reduction or bundle promotion to stimulate demand and reduce inventory holding costs.",
+            "action": "Consider a 10–15% clearance promotion or bundle to release tied-up working capital.",
             "relatedProduct": str(p_obj.id),
             "evidence": [
                 f"Inventory: {p_obj.stock_quantity} units in stock",
@@ -188,8 +256,8 @@ def get_insights(
         insights.append({
             "id": "INS-CUST-01",
             "type": "customer",
-            "title": "At-Risk Customer Segment Growing",
-            "description": f"{at_risk_count} customers ({pct}% of total customer base) are in At-Risk or Lost segments, representing {spent_str} in historical revenue.",
+            "title": "At-Risk Customer Segment Alert",
+            "description": f"{at_risk_count} customers ({pct}% of customer base) are in At-Risk or Lost segments, representing {spent_str} in historical revenue.",
             "impact": "high" if pct >= 10 else "medium",
             "action": "Launch a targeted win-back campaign with personalized offers for high-value at-risk customers.",
             "evidence": [
@@ -200,7 +268,6 @@ def get_insights(
         })
 
     # 4. Promotion insight
-    now = datetime.utcnow()
     promo = db.query(Promotion).filter(Promotion.status == "Active").order_by(desc(Promotion.id)).first()
     if promo:
         val_str = f"{int(promo.discount_value)}%" if promo.discount_type == "PERCENT" else f"{int(promo.discount_value):,}₫".replace(",", ".")

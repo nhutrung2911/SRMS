@@ -1,7 +1,7 @@
 from datetime import datetime
 from sqlalchemy import (
     Column, Integer, String, Text, Numeric, DateTime, Date,
-    ForeignKey, Boolean, Enum, JSON
+    ForeignKey, Boolean, JSON
 )
 from sqlalchemy.orm import relationship
 from app.database import Base
@@ -25,6 +25,7 @@ class User(Base):
     email = Column(String(150), unique=True, nullable=False, index=True)
     password = Column(String(255), nullable=False)
     status = Column(String(20), default="Active")
+    last_login_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
@@ -185,9 +186,15 @@ class Order(Base):
     id = Column(Integer, primary_key=True, index=True, autoincrement=True)
     customer_id = Column(Integer, ForeignKey("customers.id"), nullable=False, index=True)
     staff_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    channel = Column(String(50), default="POS", index=True)
+    external_order_code = Column(String(100), nullable=True, index=True)
     total_amount = Column(Numeric(18, 2), default=0)
     discount_amount = Column(Numeric(18, 2), default=0)
     final_amount = Column(Numeric(18, 2), default=0)
+    platform_fee = Column(Numeric(18, 2), default=0)
+    shipping_fee_seller = Column(Numeric(18, 2), default=0)
+    affiliate_fee = Column(Numeric(18, 2), default=0)
+    net_profit = Column(Numeric(18, 2), nullable=True)
     status = Column(String(30), default="Pending", index=True)  # Pending, Confirmed, Processing, Completed, Cancelled, Refunded
     order_date = Column(DateTime, default=datetime.utcnow, index=True)
     created_at = Column(DateTime, default=datetime.utcnow)
@@ -248,6 +255,7 @@ class Recommendation(Base):
     target_id = Column(Integer, nullable=False)
     reason = Column(Text, nullable=False)
     recommended_action = Column(Text, nullable=False)
+    action_payload = Column(JSON, nullable=True)
     status = Column(String(20), default="Pending", index=True)  # Pending, Applied, Rejected
     generated_at = Column(DateTime, default=datetime.utcnow)
     resolved_at = Column(DateTime, nullable=True)
@@ -266,3 +274,40 @@ class ActivityLog(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
 
     user = relationship("User", back_populates="activity_logs")
+
+class SystemSetting(Base):
+    __tablename__ = "system_settings"
+
+    key = Column(String(100), primary_key=True)
+    value = Column(JSON, nullable=False)
+    updated_by = Column(Integer, nullable=True, index=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+class Notification(Base):
+    __tablename__ = "notifications"
+
+    id = Column(Integer, primary_key=True, index=True, autoincrement=True)
+    type = Column(String(50), nullable=False, index=True)       # inventory, recommendation, order, customer
+    severity = Column(String(20), default="info")               # info, success, warning, danger
+    title = Column(String(255), nullable=False)
+    message = Column(Text, nullable=True)
+    target_page = Column(String(60), nullable=True)
+    target_id = Column(String(60), nullable=True)
+    is_read = Column(Boolean, default=False, index=True)
+    created_at = Column(DateTime, default=datetime.utcnow, index=True)
+
+class ImportBatch(Base):
+    __tablename__ = "import_batches"
+
+    id = Column(Integer, primary_key=True, index=True, autoincrement=True)
+    user_id = Column(Integer, nullable=True, index=True)
+    channel = Column(String(50), nullable=False, index=True)
+    filename = Column(String(255), nullable=False)
+    total_rows = Column(Integer, default=0)
+    imported_orders = Column(Integer, default=0)
+    skipped_duplicates = Column(Integer, default=0)
+    error_rows = Column(Integer, default=0)
+    total_revenue = Column(Numeric(18, 2), default=0)
+    total_fees = Column(Numeric(18, 2), default=0)
+    net_profit = Column(Numeric(18, 2), default=0)
+    created_at = Column(DateTime, default=datetime.utcnow, index=True)
