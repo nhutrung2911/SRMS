@@ -26,6 +26,7 @@ def list_orders(
     current_user: User = Depends(require_permission("orders.view")),
     db: Session = Depends(get_db)
 ):
+    ws_id = current_user.workspace_id or 1
     query = db.query(
         Order.id,
         Order.customer_id,
@@ -44,7 +45,7 @@ def list_orders(
         Order.created_at,
         Order.updated_at,
         Customer.name.label("customer_name")
-    ).join(Customer, Order.customer_id == Customer.id)
+    ).join(Customer, Order.customer_id == Customer.id).filter(Order.workspace_id == ws_id)
 
     if search and search.strip():
         term = search.strip()
@@ -102,7 +103,8 @@ def get_order_detail(
     current_user: User = Depends(require_permission("orders.view")),
     db: Session = Depends(get_db)
 ):
-    order = db.query(Order).filter(Order.id == order_id).first()
+    ws_id = current_user.workspace_id or 1
+    order = db.query(Order).filter(Order.id == order_id, Order.workspace_id == ws_id).first()
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
 
@@ -256,7 +258,8 @@ def update_order_status(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    order = db.query(Order).filter(Order.id == order_id).first()
+    ws_id = current_user.workspace_id or 1
+    order = db.query(Order).filter(Order.id == order_id, Order.workspace_id == ws_id).first()
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
 

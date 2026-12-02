@@ -17,7 +17,8 @@ def get_customer_detail(
     current_user: User = Depends(require_permission("customer.view")),
     db: Session = Depends(get_db)
 ):
-    c = db.query(Customer).filter(Customer.id == customer_id).first()
+    ws_id = current_user.workspace_id or 1
+    c = db.query(Customer).filter(Customer.id == customer_id, Customer.workspace_id == ws_id).first()
     if not c:
         raise HTTPException(status_code=404, detail="Customer not found.")
 
@@ -166,7 +167,8 @@ def update_customer(
     current_user: User = Depends(require_permission("customer.update")),
     db: Session = Depends(get_db)
 ):
-    c = db.query(Customer).filter(Customer.id == customer_id).first()
+    ws_id = current_user.workspace_id or 1
+    c = db.query(Customer).filter(Customer.id == customer_id, Customer.workspace_id == ws_id).first()
     if not c:
         raise HTTPException(status_code=404, detail="Customer not found")
 

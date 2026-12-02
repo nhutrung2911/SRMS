@@ -118,7 +118,8 @@ def update_user(
     current_user: User = Depends(require_permission("system.manage")),
     db: Session = Depends(get_db)
 ):
-    target = db.query(User).filter(User.id == user_id).first()
+    ws_id = current_user.workspace_id or 1
+    target = db.query(User).filter(User.id == user_id, User.workspace_id == ws_id).first()
     if not target:
         raise HTTPException(status_code=404, detail="User not found.")
 

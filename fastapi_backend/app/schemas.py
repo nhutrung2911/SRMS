@@ -1,6 +1,6 @@
 from typing import Optional, List, Any
 from datetime import datetime
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 # Auth Schemas
 class LoginRequest(BaseModel):
@@ -45,14 +45,14 @@ class CustomerUpdateRequest(BaseModel):
 
 # Order Schemas
 class OrderItemCreate(BaseModel):
-    product_id: int
-    quantity: int
+    product_id: int = Field(..., ge=1)
+    quantity: int = Field(..., ge=1, le=10000)
     promotion_id: Optional[int] = None
 
 class OrderCreateRequest(BaseModel):
-    customer_id: int
+    customer_id: int = Field(..., ge=1)
     payment_method: str = "Cash"
-    items: List[OrderItemCreate]
+    items: List[OrderItemCreate] = Field(..., min_length=1, max_length=100)
 
 class OrderUpdateRequest(BaseModel):
     status: str
@@ -60,7 +60,7 @@ class OrderUpdateRequest(BaseModel):
 # Inventory Adjustment Schema
 class InventoryAdjustRequest(BaseModel):
     type: str  # IN, OUT, ADJUSTMENT
-    quantity: int
+    quantity: int = Field(..., ge=0, le=1000000)
     note: Optional[str] = None
 
 # Recommendation Actions

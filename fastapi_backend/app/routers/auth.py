@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models import User, Role, Workspace, Category, Product, Customer, CustomerSegment, Order, OrderDetail
-from app.auth import verify_password, get_password_hash, create_access_token, get_current_user
+from app.auth import verify_password, get_password_hash, create_access_token, get_current_user, oauth2_scheme, revoke_token
 from app.schemas import LoginRequest, UpdateProfileRequest, UpdatePasswordRequest
 from app.services.activity_logger import ActivityLogger
 
@@ -214,7 +214,13 @@ def demo_sandbox_login(payload: DemoLoginRequest, db: Session = Depends(get_db))
     return {"user": u_data, "token": token}
 
 @router.post("/logout")
-def logout(current_user: User = Depends(get_current_user)):
+def logout(
+    token: Optional[str] = Depends(oauth2_scheme),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    if token:
+        revoke_token(token, db)
     return {"message": "Logged out successfully"}
 
 @router.get("/user")

@@ -67,12 +67,29 @@ def get_vietqr_config(
     merged, _ = _load_merged_settings(db)
     return merged["payment"]
 
+def _mask_secret(val: str) -> str:
+    s = (val or "").strip()
+    if not s:
+        return ""
+    if len(s) <= 6:
+        return "••••••••"
+    return f"••••••••{s[-4:]}"
+
 @router.get("")
 def get_settings(
     current_user: User = Depends(require_permission("system.manage")),
     db: Session = Depends(get_db)
 ):
     merged, row = _load_merged_settings(db)
+    # Never expose plaintext API keys or bot tokens in GET responses
+    safe_settings = {
+        **merged,
+        "integrations": {
+            "geminiApiKey": _mask_secret(merged["integrations"].get("geminiApiKey", "")),
+            "telegramBotToken": _mask_secret(merged["integrations"].get("telegramBotToken", "")),
+            "telegramChatId": merged["integrations"].get("telegramChatId", ""),
+        }
+    }
 
     today = date.today()
     month_start = datetime(today.year, today.month, 1)
@@ -84,7 +101,7 @@ def get_settings(
     users_cnt = db.query(func.count(User.id)).scalar() or 0
 
     return {
-        "settings": merged,
+        "settings": safe_settings,
         "telemetry": {
             "products_count": int(products_cnt),
             "orders_total": int(orders_total),
@@ -105,12 +122,23 @@ def update_settings(
     now = datetime.utcnow()
     merged, row = _load_merged_settings(db)
 
+    incoming_int = payload.get("integrations", {})
+    cleaned_int = {**merged["integrations"]}
+    for secret_k in ("geminiApiKey", "telegramBotToken"):
+        if secret_k in incoming_int:
+            val = str(incoming_int[secret_k] or "").strip()
+            # Keep existing stored secret if client sent back the masked placeholder
+            if not val.startswith("••••••••"):
+                cleaned_int[secret_k] = val
+    if "telegramChatId" in incoming_int:
+        cleaned_int["telegramChatId"] = str(incoming_int["telegramChatId"] or "").strip()
+
     updated_val = {
         "general": {**merged["general"], **payload.get("general", {})},
         "notifications": {**merged["notifications"], **payload.get("notifications", {})},
         "channels": {**merged["channels"], **payload.get("channels", {})},
         "payment": {**merged["payment"], **payload.get("payment", {})},
-        "integrations": {**merged["integrations"], **payload.get("integrations", {})},
+        "integrations": cleaned_int,
     }
 
     if row:

@@ -22,6 +22,7 @@ def list_products(
     current_user: User = Depends(require_permission("products.view")),
     db: Session = Depends(get_db)
 ):
+    ws_id = current_user.workspace_id or 1
     query = db.query(
         Product.id, Product.name, Product.sku,
         Product.cost_price, Product.base_price, Product.current_price,
@@ -29,7 +30,8 @@ def list_products(
         Category.name.label("category_name"),
         Brand.name.label("brand_name")
     ).outerjoin(Category, Product.category_id == Category.id)\
-     .outerjoin(Brand, Product.brand_id == Brand.id)
+     .outerjoin(Brand, Product.brand_id == Brand.id)\
+     .filter(Product.workspace_id == ws_id)
 
     if search and search.strip():
         like_t = f"%{search.strip()}%"
@@ -82,7 +84,8 @@ def get_product(
     current_user: User = Depends(require_permission("products.view")),
     db: Session = Depends(get_db)
 ):
-    p = db.query(Product).filter(Product.id == product_id).first()
+    ws_id = current_user.workspace_id or 1
+    p = db.query(Product).filter(Product.id == product_id, Product.workspace_id == ws_id).first()
     if not p:
         raise HTTPException(status_code=404, detail="Product not found")
 
@@ -259,7 +262,8 @@ def update_product(
     current_user: User = Depends(require_permission("products.manage")),
     db: Session = Depends(get_db)
 ):
-    p = db.query(Product).filter(Product.id == product_id).first()
+    ws_id = current_user.workspace_id or 1
+    p = db.query(Product).filter(Product.id == product_id, Product.workspace_id == ws_id).first()
     if not p:
         raise HTTPException(status_code=404, detail="Not found")
 
@@ -294,7 +298,8 @@ def delete_product(
     current_user: User = Depends(require_permission("products.manage")),
     db: Session = Depends(get_db)
 ):
-    p = db.query(Product).filter(Product.id == product_id).first()
+    ws_id = current_user.workspace_id or 1
+    p = db.query(Product).filter(Product.id == product_id, Product.workspace_id == ws_id).first()
     if not p:
         raise HTTPException(status_code=404, detail="Product not found")
     db.delete(p)

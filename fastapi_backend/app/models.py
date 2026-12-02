@@ -326,3 +326,10 @@ class ImportBatch(Base):
     total_fees = Column(Numeric(18, 2), default=0)
     net_profit = Column(Numeric(18, 2), default=0)
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
+
+class RevokedToken(Base):
+    __tablename__ = "revoked_tokens"
+
+    jti = Column(String(64), primary_key=True)
+    expires_at = Column(DateTime, nullable=True, index=True)
+    revoked_at = Column(DateTime, default=datetime.utcnow)

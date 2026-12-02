@@ -3,6 +3,7 @@ from fastapi import APIRouter, Depends, UploadFile, File, Form, HTTPException
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from sqlalchemy import desc
+from app.config import settings
 from app.database import get_db
 from app.models import ImportBatch, User
 from app.permissions import require_permission
@@ -33,6 +34,8 @@ async def preview_import(
     if not file.filename or not file.filename.lower().endswith((".xlsx", ".xls", ".csv")):
         raise HTTPException(status_code=422, detail="Only .xlsx, .xls, or .csv files are supported.")
     data = await file.read()
+    if len(data) > settings.MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail=f"File exceeds maximum allowed size ({settings.MAX_UPLOAD_BYTES // (1024 * 1024)} MB).")
     try:
         parsed = OmnichannelImportService.parse_file(db, data, file.filename, channel)
         return {"summary": parsed["summary"], "preview": parsed["preview"]}
@@ -49,6 +52,8 @@ async def commit_import(
     if not file.filename or not file.filename.lower().endswith((".xlsx", ".xls", ".csv")):
         raise HTTPException(status_code=422, detail="Only .xlsx, .xls, or .csv files are supported.")
     data = await file.read()
+    if len(data) > settings.MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail=f"File exceeds maximum allowed size ({settings.MAX_UPLOAD_BYTES // (1024 * 1024)} MB).")
     try:
         result = OmnichannelImportService.commit_import(db, data, file.filename, channel, current_user)
     except Exception as exc:
