@@ -21,6 +21,7 @@ import { PromotionDetailPage } from '@/pages/PromotionDetailPage';
 import { AIRecommendationsPage } from '@/pages/AIRecommendationsPage';
 import { AIInsightDetailPage } from '@/pages/AIInsightDetailPage';
 import { ProductsPage } from '@/pages/ProductsPage';
+import { ProductDetailPage } from '@/pages/ProductDetailPage';
 import { ProductEditPage } from '@/pages/ProductEditPage';
 import { UsersPage } from '@/pages/UsersPage';
 import { SettingsPage } from '@/pages/SettingsPage';
@@ -206,8 +207,8 @@ function App() {
       case 'revenue-analytics': return <RevenueAnalyticsPage navigate={navigate} addToast={addToast} />;
       case 'forecast': return <ForecastPage navigate={navigate} addToast={addToast} />;
       case 'products-analytics': return <ProductAnalyticsPage navigate={navigate} addToast={addToast} />;
-      case 'product-detail': return <ProductEditPage navigate={navigate} productId={params.productId} />;
-      case 'orders': return <OrdersPage navigate={navigate} addToast={addToast} />;
+      case 'product-detail': return <ProductDetailPage navigate={navigate} productId={params.productId ?? '1'} addToast={addToast} />;
+      case 'orders': return <OrdersPage navigate={navigate} initialOrderId={params.orderId} addToast={addToast} />;
       case 'order-detail': return <OrdersPage navigate={navigate} initialOrderId={params.orderId} addToast={addToast} />;
       case 'customers-analytics': return <CustomersPage navigate={navigate} addToast={addToast} />;
       case 'customer-detail': return <CustomerDetailPage navigate={navigate} customerId={params.customerId ?? '1'} addToast={addToast} />;
@@ -228,7 +229,7 @@ function App() {
   };
 
   return (
-    <div className="flex min-h-screen bg-canvas">
+    <div className="flex min-h-screen w-full max-w-[100vw] overflow-x-clip bg-canvas">
       <Sidebar
         currentPage={page}
         onNavigate={navigate}
@@ -243,7 +244,7 @@ function App() {
           breadcrumb={<Breadcrumb items={getBreadcrumbs()} onNavigate={navigate} />}
           onNavigate={navigate}
         />
-        <main className="flex-1 p-4 lg:p-6 max-w-[1600px] w-full mx-auto">
+        <main className="flex-1 p-3 sm:p-4 lg:p-6 max-w-[1600px] w-full mx-auto min-w-0">
           <ErrorBoundary key={page}>
             {renderPage()}
           </ErrorBoundary>

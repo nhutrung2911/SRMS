@@ -11,12 +11,14 @@
   html {
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    overflow-x: hidden;
   }
   body {
     font-family: 'Inter', system-ui, sans-serif;
     background-color: theme('colors.canvas');
     color: theme('colors.ink.800');
     font-feature-settings: 'cv11', 'ss01';
+    overflow-x: hidden;
   }
   h1, h2, h3, h4 {
     font-family: 'Plus Jakarta Sans', system-ui, sans-serif;

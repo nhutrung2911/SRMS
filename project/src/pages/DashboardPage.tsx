@@ -143,7 +143,29 @@ export function DashboardPage({ navigate, addToast }: PageProps) {
                 </button>
               ))}
             </div>
-            <Button variant="primary" size="md" icon={<Download className="w-4 h-4" />}>
+            <Button
+              variant="primary"
+              size="md"
+              icon={<Download className="w-4 h-4" />}
+              onClick={() => {
+                if (chartData.length === 0) {
+                  addToast?.({ type: 'warning', title: 'Export', message: 'No data to export yet.' });
+                  return;
+                }
+                const csv = [
+                  'Date,Revenue,Profit,Orders',
+                  ...chartData.map((r) => `${r.label},${r.revenue},${r.profit},${r.orders}`),
+                ].join('\n');
+                const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `srms_dashboard_${chartGranularity}.csv`;
+                a.click();
+                URL.revokeObjectURL(url);
+                addToast?.({ type: 'success', title: 'Report Exported', message: `Downloaded srms_dashboard_${chartGranularity}.csv` });
+              }}
+            >
               Export Report
             </Button>
           </div>
@@ -157,17 +179,17 @@ export function DashboardPage({ navigate, addToast }: PageProps) {
         <KpiGrid kpis={kpis} />
       )}
 
-      {/* Main Content Area (2/3 + 1/3 layout) */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      {/* Main Content Area (Responsive 8:4 on xl+, clean stacked on smaller/zoomed viewports) */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 lg:gap-6">
         
-        {/* Revenue & Profit Trend (2/3 Width) */}
-        <div className="lg:col-span-2">
-          <Card padding="lg">
+        {/* Revenue & Profit Trend */}
+        <div className="xl:col-span-8 min-w-0">
+          <Card padding="lg" className="h-full min-w-0">
             <CardHeader
               title="Revenue & Profit Trend"
               subtitle="Track performance over time"
               action={
-                <div className="flex items-center gap-1 bg-ink-100 rounded-lg p-0.5">
+                <div className="flex items-center gap-1 bg-ink-100 rounded-lg p-0.5 flex-shrink-0">
                   {([
                     { value: '7_days', label: '7 Days' }, 
                     { value: '30_days', label: '30 Days' }, 
@@ -176,7 +198,7 @@ export function DashboardPage({ navigate, addToast }: PageProps) {
                     <button
                       key={g.value}
                       onClick={() => setChartGranularity(g.value)}
-                      className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
+                      className={`px-2.5 sm:px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
                         chartGranularity === g.value ? 'bg-white text-ink-900 shadow-sm' : 'text-ink-500 hover:text-ink-700'
                       }`}
                     >
@@ -186,31 +208,37 @@ export function DashboardPage({ navigate, addToast }: PageProps) {
                 </div>
               }
             />
-            {loading ? (
-              <div className="h-[340px] flex items-center justify-center">Loading chart...</div>
-            ) : (
-              <LineChart
-                data={chartData}
-                series={['revenue', 'profit']}
-                height={340}
-                formatValue={formatCurrency}
-              />
-            )}
+            <div className="w-full overflow-hidden">
+              {loading ? (
+                <div className="h-[320px] flex items-center justify-center text-sm text-ink-400">Loading chart...</div>
+              ) : (
+                <LineChart
+                  data={chartData}
+                  series={['revenue', 'profit']}
+                  height={320}
+                  formatValue={formatCurrency}
+                />
+              )}
+            </div>
           </Card>
         </div>
 
-        {/* Customer Segments (1/3 Width) */}
-        <div className="lg:col-span-1">
-          <Card padding="lg">
+        {/* Customer Segments (RFM) */}
+        <div className="xl:col-span-4 min-w-0">
+          <Card padding="lg" className="h-full min-w-0">
             <CardHeader
               title="Customer Segments (RFM)"
               subtitle="Distribution of customer base"
             />
-            <div className="mt-4">
+            <div className="mt-2">
               {loading ? (
-                <div className="h-[280px] flex items-center justify-center">Loading...</div>
+                <div className="h-[260px] flex items-center justify-center text-sm text-ink-400">Loading...</div>
               ) : (
-                <DonutChart data={segmentData} size={280} />
+                <DonutChart
+                  data={segmentData}
+                  size={200}
+                  formatValue={(v) => v.toLocaleString()}
+                />
               )}
             </div>
           </Card>

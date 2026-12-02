@@ -10,44 +10,55 @@ interface BarChartProps {
 
 export function BarChart({ data, height = 280, formatValue = (v) => formatCurrency(v), maxBars = 12 }: BarChartProps) {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
-  const max = Math.max(...data.map((d) => d.value));
   const visible = data.slice(0, maxBars);
-  const barHeight = Math.min(36, (height - 20) / visible.length);
-  const gap = 8;
+  if (visible.length === 0) {
+    return (
+      <div className="flex items-center justify-center text-sm text-ink-400" style={{ height }}>
+        No data available
+      </div>
+    );
+  }
+  const max = Math.max(1, ...visible.map((d) => Number(d.value || 0)));
+  const barHeight = Math.max(24, Math.min(36, Math.floor((height - 20) / visible.length)));
 
   return (
-    <div className="w-full space-y-2" style={{ height }}>
+    <div className="w-full space-y-2 min-w-0 overflow-hidden" style={{ minHeight: height }}>
       {visible.map((d, i) => {
-        const pct = (d.value / max) * 100;
+        const val = Number(d.value || 0);
+        const pct = Math.max(0, Math.min(100, (val / max) * 100));
         const isHover = hoverIdx === i;
         return (
           <div
             key={d.label}
-            className="group flex items-center gap-3"
+            className="group flex items-center gap-2 sm:gap-3 min-w-0"
             onMouseEnter={() => setHoverIdx(i)}
             onMouseLeave={() => setHoverIdx(null)}
             style={{ height: barHeight }}
           >
-            <div className="w-24 text-sm text-ink-600 truncate flex-shrink-0 text-right">{d.label}</div>
-            <div className="flex-1 relative h-full flex items-center">
+            <div className="w-20 sm:w-28 text-xs sm:text-sm text-ink-600 truncate flex-shrink-0 text-right" title={d.label}>
+              {d.label}
+            </div>
+            <div className="flex-1 relative h-full flex items-center min-w-0">
               <div className="absolute inset-0 bg-ink-50 rounded-md" />
               <div
-                className="relative h-full rounded-md transition-all duration-500 flex items-center justify-end px-2"
+                className="relative h-full rounded-md transition-all duration-500 flex items-center justify-end px-2 overflow-hidden"
                 style={{
-                  width: `${pct}%`,
+                  width: `${Math.max(pct, 2)}%`,
                   backgroundColor: d.color ?? '#1E66F3',
                   opacity: isHover ? 1 : 0.85,
                 }}
               >
-                <span
-                  className={`text-xs font-medium transition-opacity ${
-                    pct > 20 ? 'text-white' : 'text-ink-700'
-                  }`}
-                  style={{ paddingLeft: pct > 20 ? 0 : `${(100 / pct) * 20}%` }}
-                >
-                  {formatValue(d.value)}
-                </span>
+                {pct >= 28 && (
+                  <span className="text-xs font-medium text-white whitespace-nowrap">
+                    {formatValue(val)}
+                  </span>
+                )}
               </div>
+              {pct < 28 && (
+                <span className="ml-2 text-xs font-medium text-ink-700 whitespace-nowrap relative z-10">
+                  {formatValue(val)}
+                </span>
+              )}
             </div>
           </div>
         );

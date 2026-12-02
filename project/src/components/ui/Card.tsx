@@ -17,7 +17,7 @@ export function Card({ children, className, padding = 'md', hover = false, ...pr
   return (
     <div
       className={cn(
-        'bg-white rounded-xl border border-ink-200/60 shadow-card',
+        'bg-white rounded-xl border border-ink-200/60 shadow-card min-w-0',
         hover && 'transition-shadow hover:shadow-card-hover',
         paddingMap[padding],
         className,
@@ -38,10 +38,10 @@ interface CardHeaderProps {
 
 export function CardHeader({ title, subtitle, action, className }: CardHeaderProps) {
   return (
-    <div className={cn('flex items-start justify-between gap-4 mb-4', className)}>
-      <div className="min-w-0">
+    <div className={cn('flex flex-wrap items-start justify-between gap-2 sm:gap-4 mb-4 min-w-0', className)}>
+      <div className="min-w-0 flex-1">
         <h3 className="text-base font-semibold text-ink-900 truncate">{title}</h3>
-        {subtitle && <p className="text-sm text-ink-500 mt-0.5">{subtitle}</p>}
+        {subtitle && <p className="text-xs sm:text-sm text-ink-500 mt-0.5">{subtitle}</p>}
       </div>
       {action && <div className="flex-shrink-0">{action}</div>}
     </div>
