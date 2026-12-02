@@ -16,7 +16,9 @@ def get_kpis(
     db: Session = Depends(get_db)
 ):
     today = date.today()
-    latest_date_rec = db.query(func.max(RevenueDaily.date)).scalar()
+    latest_date_rec = db.query(func.max(RevenueDaily.date)).filter(RevenueDaily.total_orders > 0).scalar()
+    if not latest_date_rec:
+        latest_date_rec = db.query(func.max(RevenueDaily.date)).scalar()
     anchor_date = latest_date_rec if latest_date_rec else today
 
     if type == "today":
@@ -101,13 +103,16 @@ def get_chart_data(
     elif type == "90_days":
         days = 90
 
-    latest_date_rec = db.query(func.max(RevenueDaily.date)).scalar()
+    latest_date_rec = db.query(func.max(RevenueDaily.date)).filter(RevenueDaily.total_orders > 0).scalar()
+    if not latest_date_rec:
+        latest_date_rec = db.query(func.max(RevenueDaily.date)).scalar()
     anchor = latest_date_rec if latest_date_rec else date.today()
     start_date = anchor - timedelta(days=days - 1)
 
     records = db.query(RevenueDaily).filter(
         RevenueDaily.date >= start_date,
-        RevenueDaily.date <= anchor
+        RevenueDaily.date <= anchor,
+        RevenueDaily.total_orders > 0
     ).order_by(RevenueDaily.date.asc()).all()
 
     points = []

@@ -23,6 +23,9 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)):
             detail="Tài khoản đã bị khóa"
         )
 
+    user.last_login_at = datetime.utcnow()
+    db.commit()
+
     role_name = user.role.name.lower() if user.role else "staff"
     token = create_access_token(data={"sub": str(user.id), "email": user.email, "role": role_name})
 

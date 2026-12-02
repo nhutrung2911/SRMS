@@ -47,6 +47,7 @@ class PermissionService:
         # 10. Orders
         "orders.view": ["admin", "director", "manager", "staff"],
         "orders.create": ["admin", "staff"],
+        "orders.import": ["admin", "manager"],
         "orders.update_progress": ["admin", "staff"],
         "orders.cancel_refund": ["admin", "manager"],
 

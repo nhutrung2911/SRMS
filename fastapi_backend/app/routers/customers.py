@@ -148,6 +148,8 @@ def create_customer(
 
     return {
         "message": "Customer created successfully",
+        "id": c.id,
+        "customer_id": c.id,
         "customer": {
             "id": c.id,
             "name": c.name,

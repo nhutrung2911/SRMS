@@ -1,22 +1,32 @@
+from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.exceptions import RequestValidationError
+from app.database import ensure_schema_upgrades
 from app.routers import (
     auth, dashboard, analytics, products, inventory,
     orders, customers, promotions, recommendations,
-    forecast, activity_logs
+    forecast, activity_logs, users, settings, notifications, imports
 )
+
+# Ensure tables and columns are up-to-date on module load (works for both uvicorn and TestClient)
+ensure_schema_upgrades()
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    ensure_schema_upgrades()
+    yield
 
 app = FastAPI(
     title="SRMS API (FastAPI)",
     description="Smart Revenue Management System Backend built with FastAPI and Python",
-    version="1.0.0",
+    version="2.0.0",
     docs_url="/docs",
-    redoc_url="/redoc"
+    redoc_url="/redoc",
+    lifespan=lifespan,
 )
 
-# CORS configuration
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -25,7 +35,6 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Custom validation exception handler to return 422 JSON matching frontend expectations
 @app.exception_handler(RequestValidationError)
 async def validation_exception_handler(request: Request, exc: RequestValidationError):
     errors = exc.errors()
@@ -35,13 +44,16 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
         content={"message": first_msg, "errors": errors}
     )
 
-# Register routers
 app.include_router(auth.router)
+app.include_router(users.router)
+app.include_router(settings.router)
+app.include_router(notifications.router)
 app.include_router(dashboard.router)
 app.include_router(analytics.router)
 app.include_router(products.router)
 app.include_router(inventory.router)
 app.include_router(orders.router)
+app.include_router(imports.router)
 app.include_router(customers.router)
 app.include_router(promotions.router)
 app.include_router(recommendations.router)
@@ -53,6 +65,7 @@ def root():
     return {
         "system": "SRMS - Smart Revenue Management System",
         "engine": "FastAPI (Python 3.14)",
+        "version": "2.0.0",
         "docs": "/docs",
         "status": "Online"
     }

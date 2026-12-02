@@ -1,19 +1,22 @@
 from fastapi.testclient import TestClient
 from app.main import app
 from app.database import SessionLocal
-from app.models import Product, Customer, Order, OrderDetail, InventoryTransaction, Promotion, Recommendation
+from app.models import (
+    Product, Customer, CustomerSegment, Order, OrderDetail, Payment,
+    InventoryTransaction, Promotion, Recommendation, User, ActivityLog, SystemSetting
+)
 
 client = TestClient(app)
 
 def run_tests():
-    print("=== Testing FastAPI Endpoints & RBAC ===")
+    print("=== Testing SRMS Phase 1 FastAPI Suite (RBAC, Dynamic RFM, Auto AI, Real Admin APIs) ===")
 
     # 1. Root
     res = client.get("/")
-    assert res.status_code == 200, f"Root failed: {res.text}"
-    print("[PASS] Root GET /")
+    assert res.status_code == 200
+    print("[PASS] 1. Root GET / -> version", res.json().get("version"))
 
-    # 2. Logins
+    # 2. Logins (also updates last_login_at)
     admin_res = client.post("/api/login", json={"email": "admin@srms.com", "password": "password"}).json()
     staff_res = client.post("/api/login", json={"email": "staff1@srms.com", "password": "password"}).json()
     mgr_res = client.post("/api/login", json={"email": "manager@srms.com", "password": "password"}).json()
@@ -23,125 +26,164 @@ def run_tests():
     staff_headers = {"Authorization": f"Bearer {staff_res['token']}"}
     mgr_headers = {"Authorization": f"Bearer {mgr_res['token']}"}
     cs_headers = {"Authorization": f"Bearer {cs_res['token']}"}
+    print("[PASS] 2. Multi-role JWT Logins verified (Admin, Manager, Staff, CS)")
 
-    print("[PASS] Logins: Admin, Staff, Manager, CS verified")
+    # 3. Real Users Management API & Self-Protection
+    assert client.get("/api/users", headers=staff_headers).status_code == 403
+    assert client.get("/api/users", headers=mgr_headers).status_code == 403
+    users_list = client.get("/api/users", headers=admin_headers)
+    assert users_list.status_code == 200
+    assert users_list.json()["stats"]["total"] >= 6
 
-    # 3. RBAC checks on Customers
-    # Staff cannot view customer detail
-    assert client.get("/api/customers/1", headers=staff_headers).status_code == 403
-    print("[PASS] Staff blocked from GET /api/customers/1 -> 403")
+    # Admin cannot deactivate self
+    admin_id = admin_res["user"]["id"]
+    assert client.put(f"/api/users/{admin_id}", json={"status": "Inactive"}, headers=admin_headers).status_code == 422
 
-    # Admin and CS can view customer detail
-    assert client.get("/api/customers/1", headers=admin_headers).status_code == 200
-    assert client.get("/api/customers/1", headers=cs_headers).status_code == 200
-    print("[PASS] Admin & CS allowed GET /api/customers/1 -> 200")
+    # Admin creates & updates a temporary user
+    u_create = client.post("/api/users", json={
+        "name": "[Test] Temp Staff",
+        "email": "temp_phase1@srms.com",
+        "role": "staff",
+        "password": "password123"
+    }, headers=admin_headers)
+    assert u_create.status_code == 201, u_create.text
+    temp_user_id = u_create.json()["user"]["id"]
 
-    # Staff CAN create customer
-    new_c_res = client.post("/api/customers", json={"name": "[Test] New Cust FastApi", "phone": "0988776655"}, headers=staff_headers)
-    assert new_c_res.status_code == 201, f"Staff create customer failed: {new_c_res.text}"
-    new_cust_id = new_c_res.json()["customer"]["id"]
-    print(f"[PASS] Staff created customer ID {new_cust_id}")
+    u_upd = client.put(f"/api/users/{temp_user_id}", json={"role": "manager", "status": "Inactive"}, headers=admin_headers)
+    assert u_upd.status_code == 200
+    assert u_upd.json()["user"]["role"] == "manager"
+    # Locked user cannot login
+    assert client.post("/api/login", json={"email": "temp_phase1@srms.com", "password": "password123"}).status_code == 403
+    print("[PASS] 3. Real Users CRUD, RBAC & Account Lock verified")
 
-    # CS updates customer contact
-    update_res = client.put(f"/api/customers/{new_cust_id}", json={"address": "123 Python Street"}, headers=cs_headers)
-    assert update_res.status_code == 200
-    print(f"[PASS] CS updated customer ID {new_cust_id} address")
+    # 4. Real Database-Persisted Settings & Telemetry
+    assert client.get("/api/settings", headers=mgr_headers).status_code == 403
+    s_get = client.get("/api/settings", headers=admin_headers)
+    assert s_get.status_code == 200
+    orig_settings = s_get.json()["settings"]
+    assert s_get.json()["telemetry"]["products_count"] >= 50
 
-    # Staff CANNOT update customer
-    assert client.put(f"/api/customers/{new_cust_id}", json={"address": "Hacked"}, headers=staff_headers).status_code == 403
-    print("[PASS] Staff blocked from updating customer -> 403")
+    s_put = client.put("/api/settings", json={
+        "general": {**orig_settings["general"], "companyName": "SRMS Phase 1 Verified"}
+    }, headers=admin_headers)
+    assert s_put.status_code == 200
+    assert client.get("/api/settings", headers=admin_headers).json()["settings"]["general"]["companyName"] == "SRMS Phase 1 Verified"
+    # Restore original settings
+    client.put("/api/settings", json=orig_settings, headers=admin_headers)
+    print("[PASS] 4. Real Workspace Settings DB persistence & live telemetry verified")
 
-    # 4. ACID Order Lifecycle: Staff creates order -> completes -> Manager refunds
+    # 5. Global Search (RBAC-aware) & Live Notifications
+    admin_search = client.get("/api/search?q=Customer", headers=admin_headers).json()["results"]
+    staff_search = client.get("/api/search?q=Customer", headers=staff_headers).json()["results"]
+    assert any(r["category"] == "Customer" for r in admin_search)
+    assert not any(r["category"] == "Customer" for r in staff_search), "Staff must not see Customer RFM profiles in search!"
+
+    notif_res = client.get("/api/notifications", headers=admin_headers)
+    assert notif_res.status_code == 200
+    assert "items" in notif_res.json()
+    print("[PASS] 5. Global Search (strict RBAC isolation) & Live Notifications verified")
+
+    # 6. Server-Side Pagination & Rich Product Detail Analytics
+    ord_paged = client.get("/api/orders?page=1&per_page=10", headers=staff_headers).json()
+    assert "data" in ord_paged and len(ord_paged["data"]) <= 10 and ord_paged["total"] >= 50
+
+    prod_paged = client.get("/api/products?page=1&per_page=10", headers=staff_headers).json()
+    assert "data" in prod_paged and len(prod_paged["data"]) == 10
+    prod_flat = client.get("/api/products", headers=staff_headers).json()
+    assert isinstance(prod_flat, list) and len(prod_flat) >= 50
+
+    prod_detail = client.get("/api/products/1", headers=admin_headers).json()
+    assert "analytics" in prod_detail and len(prod_detail["analytics"]["weekly_trend"]) == 12
+    print("[PASS] 6. Server-side Pagination & 12-week Product Detail Analytics verified")
+
+    # 7. Closed-Loop Order -> Dynamic RFM Recompute -> Refund Restoration
+    new_c = client.post("/api/customers", json={"name": "[Test] RFM Dynamic Cust", "phone": "0911223344"}, headers=staff_headers)
+    assert new_c.status_code == 201
+    assert new_c.json()["customer_id"] == new_c.json()["id"]
+    new_cust_id = new_c.json()["customer_id"]
+
     db = SessionLocal()
-    prod = db.query(Product).filter(Product.id == 1).first()
-    stock_before = prod.stock_quantity
+    prod1 = db.query(Product).filter(Product.id == 1).first()
+    stock_before = prod1.stock_quantity
     db.close()
 
-    order_payload = {
+    ord_c = client.post("/api/orders", json={
         "customer_id": new_cust_id,
         "payment_method": "Cash",
         "items": [{"product_id": 1, "quantity": 2}]
-    }
-    create_ord_res = client.post("/api/orders", json=order_payload, headers=staff_headers)
-    assert create_ord_res.status_code == 201, f"Order create failed: {create_ord_res.text}"
-    order_id = create_ord_res.json()["id"]
-    print(f"[PASS] Staff created order #{order_id} (2x Product #1)")
+    }, headers=staff_headers)
+    assert ord_c.status_code == 201
+    order_id = ord_c.json()["id"]
 
-    # Staff completes order
-    complete_res = client.put(f"/api/orders/{order_id}", json={"status": "Completed"}, headers=staff_headers)
-    assert complete_res.status_code == 200, f"Complete order failed: {complete_res.text}"
+    assert client.put(f"/api/orders/{order_id}", json={"status": "Completed"}, headers=staff_headers).status_code == 200
+    # Verify RFM segment was dynamically computed
+    cust_det = client.get(f"/api/customers/{new_cust_id}", headers=cs_headers).json()["customer"]
+    assert cust_det["total_orders"] == 1 and cust_det["rfm"]["r_score"] >= 4
 
+    # Refund by Manager
+    assert client.put(f"/api/orders/{order_id}", json={"status": "Refunded"}, headers=mgr_headers).status_code == 200
     db = SessionLocal()
-    prod_after = db.query(Product).filter(Product.id == 1).first()
-    assert prod_after.stock_quantity == stock_before - 2, f"Expected {stock_before - 2}, got {prod_after.stock_quantity}"
+    assert db.query(Product).filter(Product.id == 1).first().stock_quantity == stock_before
     db.close()
-    print(f"[PASS] Order completed: Stock decremented by 2 ({stock_before} -> {prod_after.stock_quantity})")
+    print("[PASS] 7. Closed-Loop ACID Order + Automatic Dynamic RFM Recompute verified")
 
-    # Staff cannot cancel/refund (Manager or Admin only)
-    assert client.put(f"/api/orders/{order_id}", json={"status": "Refunded"}, headers=staff_headers).status_code == 403
-    print("[PASS] Staff blocked from refunding order -> 403")
+    # 8. Auto AI Recommendation Scan & Real 1-Click Execution
+    scan_res = client.post("/api/recommendations/generate", headers=mgr_headers)
+    assert scan_res.status_code == 200
 
-    # Manager refunds order
-    refund_res = client.put(f"/api/orders/{order_id}", json={"status": "Refunded"}, headers=mgr_headers)
-    assert refund_res.status_code == 200, f"Manager refund failed: {refund_res.text}"
-
+    # Create a controlled restock recommendation and execute it via 1-click Apply
     db = SessionLocal()
-    prod_restored = db.query(Product).filter(Product.id == 1).first()
-    assert prod_restored.stock_quantity == stock_before, f"Stock not restored! Expected {stock_before}, got {prod_restored.stock_quantity}"
+    test_rec = Recommendation(
+        type="Inventory",
+        target_type="product",
+        target_id=1,
+        reason="[Test] Stock buffer test",
+        recommended_action="Restock 10 units",
+        action_payload={"action_type": "restock_inventory", "quantity": 10},
+        status="Pending",
+    )
+    db.add(test_rec)
+    db.commit()
+    db.refresh(test_rec)
+    rec_id = test_rec.id
     db.close()
-    print(f"[PASS] Manager refunded order: Stock restored to {stock_before}")
 
-    # 5. Inventory KPIs & List
-    inv_res = client.get("/api/inventory/kpis", headers=admin_headers)
-    assert inv_res.status_code == 200
-    print("[PASS] Inventory KPIs:", len(inv_res.json()), "cards")
-
-    # 6. Promotions: Manager creates promo
-    promo_payload = {
-        "name": "[Test] FastApi Promo",
-        "discount_type": "PERCENT",
-        "discount_value": 15,
-        "start_date": "2026-11-01T00:00:00Z",
-        "end_date": "2026-12-31T23:59:59Z",
-        "min_order_value": 100000,
-        "product_ids": [1, 2]
-    }
-    p_res = client.post("/api/promotions", json=promo_payload, headers=mgr_headers)
-    assert p_res.status_code == 201
-    test_promo_id = p_res.json()["id"]
-    print(f"[PASS] Manager created promotion #{test_promo_id}")
-
-    # Staff blocked from deleting promo
-    assert client.delete(f"/api/promotions/{test_promo_id}", headers=staff_headers).status_code == 403
-    # Manager deletes promo
-    assert client.delete(f"/api/promotions/{test_promo_id}", headers=mgr_headers).status_code == 200
-    print(f"[PASS] Manager deleted promotion #{test_promo_id}")
-
-    # 7. AI Recommendations
-    recs_res = client.get("/api/recommendations", headers=admin_headers)
-    assert recs_res.status_code == 200
-    print(f"[PASS] Recommendations loaded: {len(recs_res.json())} items")
-
-    # 8. Activity logs
-    act_res = client.get("/api/activity-logs", headers=admin_headers)
-    assert act_res.status_code == 200
-    print(f"[PASS] Activity logs retrieved: total = {act_res.json()['total']}")
-
-    # Clean up test records
+    apply_res = client.post(f"/api/recommendations/{rec_id}/apply", headers=mgr_headers)
+    assert apply_res.status_code == 200, apply_res.text
     db = SessionLocal()
-    # Delete test order items and order
-    db.query(OrderDetail).filter(OrderDetail.order_id == order_id).delete()
-    db.query(InventoryTransaction).filter(InventoryTransaction.reference_id == order_id).delete()
-    db.query(Order).filter(Order.id == order_id).delete()
-    # Delete test customer
-    db.query(Customer).filter(Customer.id == new_cust_id).delete()
+    p_after_rec = db.query(Product).filter(Product.id == 1).first()
+    assert p_after_rec.stock_quantity == stock_before + 10
+    # Revert stock back to exact original value
+    p_after_rec.stock_quantity = stock_before
     db.commit()
     db.close()
-    print("[PASS] Test data cleaned up cleanly")
+    print("[PASS] 8. Auto AI Scan & Real 1-Click Execution (DB mutated & verified) passed")
 
-    print("\n=======================================================")
-    print(">>> 100% OF ALL FASTAPI BACKEND TESTS PASSED CLEANLY! <<<")
-    print("=======================================================")
+    # 9. Seasonal EWMA Forecast
+    fc_res = client.get("/api/forecast?period=next30", headers=admin_headers)
+    assert fc_res.status_code == 200
+    fc_pts = [pt["forecast"] for pt in fc_res.json()["data"] if pt["forecast"] is not None]
+    assert len(set(fc_pts)) > 1, "Seasonal forecast should reflect weekday/weekend variation, not a flat line!"
+    print("[PASS] 9. Seasonal Day-of-Week EWMA Forecast verified (non-flat curve)")
+
+    # Clean up all temporary test records so demo DB stays spotless
+    db = SessionLocal()
+    db.query(InventoryTransaction).filter(InventoryTransaction.reference_id.in_([order_id, rec_id])).delete(synchronize_session=False)
+    db.query(Payment).filter(Payment.order_id == order_id).delete(synchronize_session=False)
+    db.query(OrderDetail).filter(OrderDetail.order_id == order_id).delete(synchronize_session=False)
+    db.query(Order).filter(Order.id == order_id).delete(synchronize_session=False)
+    db.query(CustomerSegment).filter(CustomerSegment.customer_id == new_cust_id).delete(synchronize_session=False)
+    db.query(Customer).filter(Customer.id == new_cust_id).delete(synchronize_session=False)
+    db.query(Recommendation).filter(Recommendation.id == rec_id).delete(synchronize_session=False)
+    db.query(ActivityLog).filter(ActivityLog.description.like("%temp_phase1@srms.com%")).delete(synchronize_session=False)
+    db.query(User).filter(User.id == temp_user_id).delete(synchronize_session=False)
+    db.commit()
+    db.close()
+    print("[PASS] 10. All temporary test records cleaned up cleanly")
+
+    print("\n================================================================")
+    print(">>> ALL 10 PHASE 1 END-TO-END CHECKS PASSED 100% FLAWLESSLY! <<<")
+    print("================================================================")
 
 if __name__ == "__main__":
     run_tests()

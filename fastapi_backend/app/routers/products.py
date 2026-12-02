@@ -1,45 +1,80 @@
-from datetime import datetime
-from typing import Optional, List
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from datetime import datetime, timedelta
+from typing import Optional
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
-from sqlalchemy import desc
+from sqlalchemy import desc, or_, func
 from app.database import get_db
-from app.models import Product, Category, Brand, Supplier, ProductImage, PriceHistory, InventoryTransaction, User
+from app.models import (
+    Product, Category, Brand, Supplier, PriceHistory,
+    InventoryTransaction, Order, OrderDetail, Recommendation, User
+)
 from app.permissions import require_permission
 
 router = APIRouter(prefix="/api", tags=["Products"])
 
 @router.get("/products")
 def list_products(
+    page: Optional[int] = Query(None, ge=1),
+    per_page: int = Query(20, ge=1, le=200),
+    search: Optional[str] = Query(None),
+    category: Optional[str] = Query(None),
+    status_filter: Optional[str] = Query(None, alias="status"),
     current_user: User = Depends(require_permission("products.view")),
     db: Session = Depends(get_db)
 ):
-    products = db.query(
+    query = db.query(
         Product.id, Product.name, Product.sku,
         Product.cost_price, Product.base_price, Product.current_price,
         Product.stock_quantity, Product.reorder_level, Product.status,
         Category.name.label("category_name"),
         Brand.name.label("brand_name")
     ).outerjoin(Category, Product.category_id == Category.id)\
-     .outerjoin(Brand, Product.brand_id == Brand.id)\
-     .order_by(desc(Product.id)).all()
+     .outerjoin(Brand, Product.brand_id == Brand.id)
 
-    return [
-        {
-            "id": p.id,
-            "name": p.name,
-            "sku": p.sku,
-            "cost_price": float(p.cost_price or 0),
-            "base_price": float(p.base_price or 0),
-            "current_price": float(p.current_price or 0),
-            "stock_quantity": p.stock_quantity,
-            "reorder_level": p.reorder_level,
-            "status": p.status,
-            "category_name": p.category_name,
-            "brand_name": p.brand_name
-        }
-        for p in products
-    ]
+    if search and search.strip():
+        like_t = f"%{search.strip()}%"
+        query = query.filter(or_(Product.name.ilike(like_t), Product.sku.ilike(like_t)))
+
+    if category and category.lower() != "all":
+        query = query.filter(Category.name == category)
+
+    if status_filter and status_filter.lower() != "all":
+        query = query.filter(Product.status.ilike(status_filter.strip()))
+
+    query = query.order_by(desc(Product.id))
+
+    def _serialize(rows):
+        return [
+            {
+                "id": p.id,
+                "name": p.name,
+                "sku": p.sku,
+                "cost_price": float(p.cost_price or 0),
+                "base_price": float(p.base_price or 0),
+                "current_price": float(p.current_price or 0),
+                "stock_quantity": p.stock_quantity,
+                "reorder_level": p.reorder_level,
+                "status": p.status,
+                "category_name": p.category_name,
+                "brand_name": p.brand_name
+            }
+            for p in rows
+        ]
+
+    # When `page` is omitted (e.g. dropdown selectors in Orders/Promotions modals), return flat list
+    if page is None:
+        return _serialize(query.all())
+
+    total = query.count()
+    paged_rows = query.offset((page - 1) * per_page).limit(per_page).all()
+    last_page = max(1, (total + per_page - 1) // per_page)
+    return {
+        "data": _serialize(paged_rows),
+        "current_page": page,
+        "per_page": per_page,
+        "total": total,
+        "last_page": last_page,
+    }
 
 @router.get("/products/{product_id}")
 def get_product(
@@ -51,6 +86,92 @@ def get_product(
     if not p:
         raise HTTPException(status_code=404, detail="Product not found")
 
+    now = datetime.utcnow()
+    thirty_days_ago = now - timedelta(days=30)
+
+    # Lifetime sales performance
+    lifetime = db.query(
+        func.coalesce(func.sum(OrderDetail.quantity), 0),
+        func.coalesce(func.sum(OrderDetail.total), 0),
+        func.coalesce(func.sum(OrderDetail.profit), 0),
+    ).join(Order, OrderDetail.order_id == Order.id)\
+     .filter(OrderDetail.product_id == p.id, Order.status == "Completed").first()
+
+    sold_30 = db.query(func.coalesce(func.sum(OrderDetail.quantity), 0))\
+        .join(Order, OrderDetail.order_id == Order.id)\
+        .filter(
+            OrderDetail.product_id == p.id,
+            Order.status == "Completed",
+            Order.order_date >= thirty_days_ago
+        ).scalar() or 0
+
+    velocity = round(float(sold_30) / 30.0, 2)
+    days_rem = int(p.stock_quantity / velocity) if velocity > 0 else (0 if p.stock_quantity == 0 else 999)
+    risk_level = (
+        "critical" if p.stock_quantity == 0
+        else "high" if (p.stock_quantity < p.reorder_level or days_rem <= 7)
+        else "medium" if days_rem > 90
+        else "low"
+    )
+
+    # Real 12-week sales trend from completed orders
+    twelve_weeks_ago = now - timedelta(weeks=12)
+    weekly_rows = db.query(
+        Order.order_date,
+        OrderDetail.total,
+        OrderDetail.profit,
+        OrderDetail.quantity,
+    ).join(Order, OrderDetail.order_id == Order.id)\
+     .filter(
+         OrderDetail.product_id == p.id,
+         Order.status == "Completed",
+         Order.order_date >= twelve_weeks_ago,
+     ).all()
+
+    weekly_buckets = []
+    for w in range(12):
+        w_start = twelve_weeks_ago + timedelta(weeks=w)
+        w_end = w_start + timedelta(weeks=1)
+        w_rev, w_prof, w_units = 0.0, 0.0, 0
+        for r_dt, r_tot, r_prf, r_qty in weekly_rows:
+            if r_dt and w_start <= r_dt < w_end:
+                w_rev += float(r_tot or 0)
+                w_prof += float(r_prf or 0)
+                w_units += int(r_qty or 0)
+        weekly_buckets.append({
+            "label": w_start.strftime("%b %d"),
+            "revenue": round(w_rev),
+            "profit": round(w_prof),
+            "orders": w_units,
+        })
+
+    # Related AI Recommendations for this product
+    prod_recs = db.query(Recommendation).filter(
+        Recommendation.target_type == "product",
+        Recommendation.target_id == p.id
+    ).order_by(desc(Recommendation.id)).limit(4).all()
+
+    recs_serialized = [
+        {
+            "id": str(r.id),
+            "type": r.type.lower(),
+            "title": f"{r.type} Optimization for {p.name}",
+            "reason": r.reason,
+            "action": r.recommended_action,
+            "status": "applied" if r.status == "Applied" else ("dismissed" if r.status == "Rejected" else "pending"),
+            "priority": "high" if p.stock_quantity <= p.reorder_level else "medium",
+            "confidence": 90,
+            "createdDate": r.generated_at.strftime("%Y-%m-%d") if r.generated_at else None,
+            "relatedProduct": p.name,
+            "impact": "high",
+        }
+        for r in prod_recs
+    ]
+
+    curr_price = float(p.current_price or 0)
+    cost_price = float(p.cost_price or 0)
+    margin = round(((curr_price - cost_price) / curr_price) * 100, 1) if curr_price > 0 else 0.0
+
     images = [{"id": img.id, "image_url": img.image_url, "is_primary": img.is_primary} for img in p.images]
 
     return {
@@ -60,19 +181,30 @@ def get_product(
         "category_id": p.category_id,
         "brand_id": p.brand_id,
         "supplier_id": p.supplier_id,
-        "cost_price": float(p.cost_price or 0),
+        "cost_price": cost_price,
         "base_price": float(p.base_price or 0),
-        "current_price": float(p.current_price or 0),
+        "current_price": curr_price,
         "stock_quantity": p.stock_quantity,
         "reorder_level": p.reorder_level,
         "status": p.status,
-        "category_name": p.category.name if p.category else None,
-        "brand_name": p.brand.name if p.brand else None,
+        "category_name": p.category.name if p.category else "Uncategorized",
+        "brand_name": p.brand.name if p.brand else "Generic",
         "supplier_name": p.supplier.name if p.supplier else None,
-        "images": images
+        "images": images,
+        "analytics": {
+            "units_sold": int(lifetime[0] or 0),
+            "revenue": float(lifetime[1] or 0),
+            "profit": float(lifetime[2] or 0),
+            "margin": margin,
+            "sales_velocity": velocity,
+            "days_remaining": days_rem,
+            "risk_level": risk_level,
+            "weekly_trend": weekly_buckets,
+            "recommendations": recs_serialized,
+        }
     }
 
-@router.post("/products")
+@router.post("/products", status_code=201)
 def create_product(
     payload: dict,
     current_user: User = Depends(require_permission("products.manage")),
@@ -107,7 +239,7 @@ def create_product(
     db.refresh(p)
 
     if p.stock_quantity > 0:
-        it = InventoryTransaction(
+        db.add(InventoryTransaction(
             product_id=p.id,
             user_id=current_user.id,
             type="IN",
@@ -115,8 +247,7 @@ def create_product(
             reference_type="adjustment",
             note="Initial Stock",
             created_at=datetime.utcnow()
-        )
-        db.add(it)
+        ))
         db.commit()
 
     return {"message": "Product created", "id": p.id}
@@ -140,15 +271,14 @@ def update_product(
 
     old_price = float(p.current_price)
     if "current_price" in payload and new_price != old_price:
-        ph = PriceHistory(
+        db.add(PriceHistory(
             product_id=p.id,
             old_price=old_price,
             new_price=new_price,
             changed_by=current_user.id,
             reason="Price updated via Admin",
             changed_at=datetime.utcnow()
-        )
-        db.add(ph)
+        ))
 
     for field in ["category_id", "brand_id", "supplier_id", "name", "sku", "cost_price", "base_price", "current_price", "stock_quantity", "reorder_level", "status"]:
         if field in payload:
