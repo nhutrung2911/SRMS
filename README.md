@@ -3,10 +3,10 @@
 > An intelligent revenue management and optimization platform for SMEs and E-commerce, transforming raw transactional data into actionable business recommendations for decision-makers.
 
 ![Status](https://img.shields.io/badge/status-active%20development-green)
-![Backend](https://img.shields.io/badge/backend-Laravel%2011-red)
+![Backend](https://img.shields.io/badge/backend-FastAPI%20%28Python%29-009688)
 ![Frontend](https://img.shields.io/badge/frontend-React%20%2B%20Vite-blue)
 ![Database](https://img.shields.io/badge/database-MySQL%208.0%2B-orange)
-![Security](https://img.shields.io/badge/auth-Sanctum%20RBAC-purple)
+![Security](https://img.shields.io/badge/auth-JWT%205--Role%20RBAC-purple)
 
 ---
 
@@ -120,24 +120,30 @@ The system enforces strict multi-tier permissions across both frontend UI elemen
 ## Installation & Getting Started
 
 ### Prerequisites
-- **PHP** >= 8.3 with extensions (`pdo_mysql`, `mbstring`, `openssl`, `bcmath`)
-- **Composer** >= 2.0
+- **Python** >= 3.11 (`fastapi`, `sqlalchemy`, `pandas`, `numpy`, `uvicorn`)
 - **Node.js** >= 18 and **npm**
 - **MySQL** >= 8.0
 
-### 1. Backend Setup (Laravel)
+### 1. Quick Start (One-Click on Windows)
+```bash
+start.bat
+```
+
+### 2. Manual Setup (FastAPI Backend)
 
 ```bash
-cd backend
-composer install
-cp .env.example .env
-php artisan key:generate
+cd fastapi_backend
+python -m venv .venv
+.\.venv\Scripts\activate
+pip install -r requirements.txt
 
-# Configure your database credentials (DB_DATABASE, DB_USERNAME, DB_PASSWORD) in .env
-php artisan migrate --seed
-php artisan serve
+# Optional: Reset & seed realistic 1-year operational dataset
+python seed.py
+
+# Start API server with interactive Swagger UI at /docs
+uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 ```
-*Backend server will start listening at `http://127.0.0.1:8000`.*
+*Backend server listens at `http://127.0.0.1:8000` (Swagger Docs: `http://127.0.0.1:8000/docs`).*
 
 ### 2. Frontend Setup (React + Vite)
 
