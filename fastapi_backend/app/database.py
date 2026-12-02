@@ -48,6 +48,22 @@ def ensure_schema_upgrades():
             conn.execute(text("ALTER TABLE orders ADD COLUMN net_profit DECIMAL(18,2) NULL"))
             conn.commit()
 
+        # Multi-Tenant Workspace columns (idempotent, defaults to Workspace #1)
+        for tbl in ("users", "products", "customers", "orders"):
+            cols = {c["name"] for c in insp.get_columns(tbl)}
+            if "workspace_id" not in cols:
+                conn.execute(text(f"ALTER TABLE {tbl} ADD COLUMN workspace_id INT NOT NULL DEFAULT 1"))
+                conn.commit()
+
+        # Ensure Default Workspace #1 exists
+        ws_exists = conn.execute(text("SELECT COUNT(*) FROM workspaces WHERE id = 1")).scalar()
+        if not ws_exists:
+            conn.execute(text(
+                "INSERT INTO workspaces (id, name, slug, plan, created_at, updated_at) "
+                "VALUES (1, 'SRMS Demo Store', 'srms-demo-store', 'Business', NOW(), NOW())"
+            ))
+            conn.commit()
+
 def get_db():
     db = SessionLocal()
     try:

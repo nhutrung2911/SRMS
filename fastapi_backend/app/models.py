@@ -6,6 +6,17 @@ from sqlalchemy import (
 from sqlalchemy.orm import relationship
 from app.database import Base
 
+class Workspace(Base):
+    __tablename__ = "workspaces"
+
+    id = Column(Integer, primary_key=True, index=True, autoincrement=True)
+    name = Column(String(150), nullable=False)
+    slug = Column(String(120), unique=True, nullable=False, index=True)
+    plan = Column(String(30), default="Free")
+    owner_id = Column(Integer, nullable=True, index=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
 class Role(Base):
     __tablename__ = "roles"
 
@@ -20,6 +31,7 @@ class User(Base):
     __tablename__ = "users"
 
     id = Column(Integer, primary_key=True, index=True, autoincrement=True)
+    workspace_id = Column(Integer, default=1, nullable=False, index=True)
     role_id = Column(Integer, ForeignKey("roles.id"), nullable=False, index=True)
     name = Column(String(150), nullable=False)
     email = Column(String(150), unique=True, nullable=False, index=True)
@@ -69,6 +81,7 @@ class Product(Base):
     __tablename__ = "products"
 
     id = Column(Integer, primary_key=True, index=True, autoincrement=True)
+    workspace_id = Column(Integer, default=1, nullable=False, index=True)
     category_id = Column(Integer, ForeignKey("categories.id"), nullable=False, index=True)
     brand_id = Column(Integer, ForeignKey("brands.id"), nullable=True, index=True)
     supplier_id = Column(Integer, ForeignKey("suppliers.id"), nullable=True, index=True)
@@ -105,6 +118,7 @@ class Customer(Base):
     __tablename__ = "customers"
 
     id = Column(Integer, primary_key=True, index=True, autoincrement=True)
+    workspace_id = Column(Integer, default=1, nullable=False, index=True)
     name = Column(String(150), nullable=False)
     email = Column(String(150), unique=True, nullable=True)
     phone = Column(String(30), nullable=True)
@@ -184,6 +198,7 @@ class Order(Base):
     __tablename__ = "orders"
 
     id = Column(Integer, primary_key=True, index=True, autoincrement=True)
+    workspace_id = Column(Integer, default=1, nullable=False, index=True)
     customer_id = Column(Integer, ForeignKey("customers.id"), nullable=False, index=True)
     staff_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     channel = Column(String(50), default="POS", index=True)

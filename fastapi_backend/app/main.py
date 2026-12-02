@@ -7,7 +7,7 @@ from app.database import ensure_schema_upgrades
 from app.routers import (
     auth, dashboard, analytics, products, inventory,
     orders, customers, promotions, recommendations,
-    forecast, activity_logs, users, settings, notifications, imports
+    forecast, activity_logs, users, settings, notifications, imports, copilot
 )
 
 # Ensure tables and columns are up-to-date on module load (works for both uvicorn and TestClient)
@@ -58,6 +58,7 @@ app.include_router(customers.router)
 app.include_router(promotions.router)
 app.include_router(recommendations.router)
 app.include_router(forecast.router)
+app.include_router(copilot.router)
 app.include_router(activity_logs.router)
 
 @app.get("/")

@@ -28,7 +28,8 @@ def list_users(
     current_user: User = Depends(require_permission("system.manage")),
     db: Session = Depends(get_db)
 ):
-    users = db.query(User).order_by(User.id.asc()).all()
+    ws_id = current_user.workspace_id or 1
+    users = db.query(User).filter(User.workspace_id == ws_id).order_by(User.id.asc()).all()
     roles_map = {r.id: r.name.lower() for r in db.query(Role).all()}
 
     items = []
@@ -75,6 +76,7 @@ def create_user(
     now = datetime.utcnow()
 
     new_user = User(
+        workspace_id=current_user.workspace_id or 1,
         name=payload.name.strip(),
         email=email_clean,
         password=get_password_hash(pwd),
