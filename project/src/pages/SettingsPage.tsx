@@ -6,30 +6,33 @@ import { Tabs } from '@/components/ui/Tabs';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { Progress } from '@/components/ui/Progress';
-import { Zap, Check, AlertCircle } from 'lucide-react';
+import { Zap, Loader2, Database } from 'lucide-react';
+import api from '@/services/api';
 
 function Toggle({ on, onChange }: { on: boolean; onChange: () => void }) {
   return (
     <button
       type="button"
       onClick={onChange}
-      className={`relative w-10 h-5.5 rounded-full transition-colors ${on ? 'bg-brand-600' : 'bg-ink-200'}`}
+      className={`relative rounded-full transition-colors ${on ? 'bg-brand-600' : 'bg-ink-200'}`}
       style={{ height: 22, width: 40 }}
     >
       <span
-        className={`absolute top-0.5 w-4.5 h-4.5 rounded-full bg-white shadow-sm transition-transform`}
+        className="absolute top-0.5 rounded-full bg-white shadow-sm transition-transform"
         style={{ width: 18, height: 18, transform: on ? 'translateX(20px)' : 'translateX(2px)' }}
       />
     </button>
   );
 }
 
-interface StoredSettings {
+interface WorkspaceSettings {
   general: {
     companyName: string;
     currency: string;
     timezone: string;
     dateFormat: string;
+    defaultReorderLevel: number;
+    supplierLeadTimeDays: number;
   };
   notifications: {
     lowStock: boolean;
@@ -38,146 +41,145 @@ interface StoredSettings {
     weeklyReport: boolean;
     atRiskCustomers: boolean;
   };
-  integrations: Record<string, boolean>;
+  channels: Record<string, { enabled: boolean; defaultFeePercent: number }>;
 }
 
-const DEFAULT_SETTINGS: StoredSettings = {
+const FALLBACK_SETTINGS: WorkspaceSettings = {
   general: {
-    companyName: 'Acme Commerce Co.',
+    companyName: 'SRMS Omnichannel Store',
     currency: 'VND',
     timezone: 'ICT',
     dateFormat: 'YYYY-MM-DD',
+    defaultReorderLevel: 20,
+    supplierLeadTimeDays: 7,
   },
   notifications: {
     lowStock: true,
     revenueSummary: true,
     aiRecs: true,
-    weeklyReport: false,
+    weeklyReport: true,
     atRiskCustomers: true,
   },
-  integrations: {
-    Shopify: true,
-    WooCommerce: false,
-    Shopee: true,
-    Lazada: false,
+  channels: {
+    Shopee: { enabled: true, defaultFeePercent: 14.5 },
+    'TikTok Shop': { enabled: true, defaultFeePercent: 12.0 },
+    'Website / D2C': { enabled: true, defaultFeePercent: 2.5 },
+    'KiotViet / POS': { enabled: false, defaultFeePercent: 0.0 },
   },
 };
 
 export function SettingsPage({ addToast }: Partial<PageProps>) {
   const [tab, setTab] = useState('general');
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
 
-  // Load persisted settings
-  const [settings, setSettings] = useState<StoredSettings>(() => {
-    try {
-      const saved = localStorage.getItem('srms_settings');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        return {
-          general: { ...DEFAULT_SETTINGS.general, ...parsed.general },
-          notifications: { ...DEFAULT_SETTINGS.notifications, ...parsed.notifications },
-          integrations: { ...DEFAULT_SETTINGS.integrations, ...parsed.integrations },
-        };
-      }
-    } catch {
-      // ignore JSON parse error
-    }
-    return DEFAULT_SETTINGS;
+  const [settings, setSettings] = useState<WorkspaceSettings>(FALLBACK_SETTINGS);
+  const [generalForm, setGeneralForm] = useState(FALLBACK_SETTINGS.general);
+  const [telemetry, setTelemetry] = useState({
+    products_count: 0,
+    orders_total: 0,
+    orders_this_month: 0,
+    customers_count: 0,
+    recommendations_count: 0,
+    users_count: 0,
+    updated_at: null as string | null,
   });
 
-  // General tab form state
-  const [generalForm, setGeneralForm] = useState(settings.general);
-  const [savingGeneral, setSavingGeneral] = useState(false);
-
   useEffect(() => {
-    setGeneralForm(settings.general);
-  }, [settings.general]);
+    const loadSettings = async () => {
+      try {
+        setLoading(true);
+        const res = await api.get('/settings');
+        if (res.data.settings) {
+          setSettings(res.data.settings);
+          setGeneralForm(res.data.settings.general);
+        }
+        if (res.data.telemetry) {
+          setTelemetry(res.data.telemetry);
+        }
+      } catch (err: any) {
+        addToast?.({ type: 'error', title: 'Error', message: 'Could not load workspace settings from server.' });
+      } finally {
+        setLoading(false);
+      }
+    };
+    loadSettings();
+  }, []);
 
-  const saveSettingsToStorage = (updated: StoredSettings) => {
-    setSettings(updated);
+  const persistToBackend = async (nextSettings: WorkspaceSettings, successMsg: string) => {
+    setSaving(true);
     try {
-      localStorage.setItem('srms_settings', JSON.stringify(updated));
-    } catch (e) {
-      console.error('Failed to save settings:', e);
+      const res = await api.put('/settings', nextSettings);
+      setSettings(res.data.settings);
+      addToast?.({ type: 'success', title: 'Saved to Database', message: successMsg });
+    } catch (err: any) {
+      addToast?.({ type: 'error', title: 'Save Failed', message: err.response?.data?.detail || 'Failed to persist settings.' });
+    } finally {
+      setSaving(false);
     }
   };
 
-  const handleSaveGeneral = (e: React.FormEvent) => {
+  const handleSaveGeneral = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!generalForm.companyName.trim()) {
       addToast?.({ type: 'warning', title: 'Validation', message: 'Company name cannot be empty.' });
       return;
     }
-
-    setSavingGeneral(true);
-    setTimeout(() => {
-      const updated = {
-        ...settings,
-        general: generalForm,
-      };
-      saveSettingsToStorage(updated);
-      setSavingGeneral(false);
-      addToast?.({
-        type: 'success',
-        title: 'Settings Saved',
-        message: 'Workspace configuration has been saved successfully.',
-      });
-    }, 300);
+    const next = { ...settings, general: generalForm };
+    await persistToBackend(next, 'General workspace parameters saved.');
   };
 
-  const toggleNotif = (key: keyof StoredSettings['notifications'], label: string) => {
+  const toggleNotif = async (key: keyof WorkspaceSettings['notifications'], label: string) => {
     const nextVal = !settings.notifications[key];
-    const updated = {
+    const next = {
       ...settings,
-      notifications: {
-        ...settings.notifications,
-        [key]: nextVal,
-      },
+      notifications: { ...settings.notifications, [key]: nextVal },
     };
-    saveSettingsToStorage(updated);
-    addToast?.({
-      type: 'info',
-      title: 'Preference Updated',
-      message: `${label} is now ${nextVal ? 'enabled' : 'disabled'}.`,
-    });
+    setSettings(next);
+    await persistToBackend(next, `${label} ${nextVal ? 'enabled' : 'disabled'}.`);
   };
 
-  const toggleIntegration = (name: string) => {
-    const isCurrentlyConnected = !!settings.integrations[name];
-    const nextVal = !isCurrentlyConnected;
-    const updated = {
+  const updateChannel = async (name: string, patch: Partial<{ enabled: boolean; defaultFeePercent: number }>) => {
+    const cur = settings.channels[name] || { enabled: false, defaultFeePercent: 0 };
+    const next = {
       ...settings,
-      integrations: {
-        ...settings.integrations,
-        [name]: nextVal,
+      channels: {
+        ...settings.channels,
+        [name]: { ...cur, ...patch },
       },
     };
-    saveSettingsToStorage(updated);
-    addToast?.({
-      type: nextVal ? 'success' : 'warning',
-      title: 'Integration Updated',
-      message: `${name} has been ${nextVal ? 'connected successfully' : 'disconnected'}.`,
-    });
+    setSettings(next);
+    await persistToBackend(next, `Channel "${name}" configuration updated.`);
   };
 
   const inputClass =
     'w-full h-9 px-3 rounded-lg border border-ink-200 bg-white text-sm text-ink-800 focus:outline-none focus:border-brand-500 transition-colors';
   const labelClass = 'block text-xs font-medium text-ink-500 mb-1.5';
 
+  if (loading) {
+    return (
+      <div className="py-16 flex flex-col items-center justify-center gap-2 text-ink-400">
+        <Loader2 className="w-6 h-6 animate-spin text-brand-500" />
+        <span className="text-sm">Loading workspace configuration...</span>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6 animate-fade-in">
       <PageHeader
-        title="Settings"
-        subtitle="Configure your workspace, notifications, and integrations."
+        title="Workspace Settings"
+        subtitle="Database-persisted store parameters, omnichannel fee defaults, and live system telemetry."
         breadcrumbs={[{ label: 'System' }, { label: 'Settings' }]}
       />
 
       <Card padding="md">
         <Tabs
           tabs={[
-            { id: 'general', label: 'General' },
-            { id: 'notifications', label: 'Notifications' },
-            { id: 'integrations', label: 'Integrations' },
-            { id: 'billing', label: 'Billing' },
+            { id: 'general', label: 'General & Thresholds' },
+            { id: 'channels', label: 'Sales Channels & Fees' },
+            { id: 'notifications', label: 'Alert Rules' },
+            { id: 'telemetry', label: 'System Telemetry' },
           ]}
           activeTab={tab}
           onTabChange={setTab}
@@ -186,11 +188,11 @@ export function SettingsPage({ addToast }: Partial<PageProps>) {
 
       {tab === 'general' && (
         <Card padding="lg">
-          <CardHeader title="General Settings" subtitle="Workspace configuration" />
+          <CardHeader title="General & Inventory Defaults" subtitle="Shared across all team members in this workspace" />
           <form onSubmit={handleSaveGeneral}>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 max-w-2xl">
               <div>
-                <label className={labelClass}>Company Name</label>
+                <label className={labelClass}>Store / Workspace Name</label>
                 <input
                   type="text"
                   value={generalForm.companyName}
@@ -200,7 +202,7 @@ export function SettingsPage({ addToast }: Partial<PageProps>) {
                 />
               </div>
               <div>
-                <label className={labelClass}>Currency</label>
+                <label className={labelClass}>Reporting Currency</label>
                 <select
                   value={generalForm.currency}
                   onChange={(e) => setGeneralForm((p) => ({ ...p, currency: e.target.value }))}
@@ -208,8 +210,27 @@ export function SettingsPage({ addToast }: Partial<PageProps>) {
                 >
                   <option value="VND">Vietnamese Dong (₫)</option>
                   <option value="USD">US Dollar ($)</option>
-                  <option value="EUR">Euro (€)</option>
                 </select>
+              </div>
+              <div>
+                <label className={labelClass}>Default Reorder Level (Units)</label>
+                <input
+                  type="number"
+                  min={1}
+                  value={generalForm.defaultReorderLevel}
+                  onChange={(e) => setGeneralForm((p) => ({ ...p, defaultReorderLevel: Number(e.target.value) || 10 }))}
+                  className={inputClass}
+                />
+              </div>
+              <div>
+                <label className={labelClass}>Supplier Lead Time (Days)</label>
+                <input
+                  type="number"
+                  min={1}
+                  value={generalForm.supplierLeadTimeDays}
+                  onChange={(e) => setGeneralForm((p) => ({ ...p, supplierLeadTimeDays: Number(e.target.value) || 7 }))}
+                  className={inputClass}
+                />
               </div>
               <div>
                 <label className={labelClass}>Timezone</label>
@@ -218,8 +239,8 @@ export function SettingsPage({ addToast }: Partial<PageProps>) {
                   onChange={(e) => setGeneralForm((p) => ({ ...p, timezone: e.target.value }))}
                   className={inputClass}
                 >
-                  <option value="ICT">Asia/Ho Chi Minh (ICT)</option>
-                  <option value="SGT">Asia/Singapore (SGT)</option>
+                  <option value="ICT">Asia/Ho Chi Minh (ICT +07:00)</option>
+                  <option value="SGT">Asia/Singapore (SGT +08:00)</option>
                   <option value="UTC">UTC</option>
                 </select>
               </div>
@@ -232,179 +253,116 @@ export function SettingsPage({ addToast }: Partial<PageProps>) {
                 >
                   <option value="YYYY-MM-DD">YYYY-MM-DD</option>
                   <option value="DD/MM/YYYY">DD/MM/YYYY</option>
-                  <option value="MM/DD/YYYY">MM/DD/YYYY</option>
                 </select>
               </div>
             </div>
             <div className="mt-6">
-              <Button type="submit" variant="primary" loading={savingGeneral}>
-                Save Changes
+              <Button type="submit" variant="primary" loading={saving}>
+                Save Workspace Settings
               </Button>
             </div>
           </form>
         </Card>
       )}
 
+      {tab === 'channels' && (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {Object.entries(settings.channels).map(([name, cfg]) => (
+            <Card key={name} padding="lg">
+              <div className="flex items-start justify-between mb-4">
+                <div className="flex items-center gap-3">
+                  <div className={`w-10 h-10 rounded-lg flex items-center justify-center ${cfg.enabled ? 'bg-brand-50 text-brand-600' : 'bg-ink-100 text-ink-500'}`}>
+                    <Zap className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <div className="text-sm font-semibold text-ink-900">{name}</div>
+                    <div className="text-xs text-ink-400">Default platform fee: {cfg.defaultFeePercent}%</div>
+                  </div>
+                </div>
+                <Badge variant={cfg.enabled ? 'success' : 'neutral'} dot>
+                  {cfg.enabled ? 'Active Channel' : 'Disabled'}
+                </Badge>
+              </div>
+              <div className="flex items-center gap-3">
+                <div className="flex-1">
+                  <label className="block text-[11px] text-ink-500 mb-1">Estimated Platform Fee (%)</label>
+                  <input
+                    type="number"
+                    step="0.5"
+                    min="0"
+                    max="50"
+                    value={cfg.defaultFeePercent}
+                    onChange={(e) => updateChannel(name, { defaultFeePercent: parseFloat(e.target.value) || 0 })}
+                    className="w-full h-8 px-2.5 rounded-md border border-ink-200 text-xs"
+                  />
+                </div>
+                <div className="pt-4">
+                  <Button
+                    variant={cfg.enabled ? 'secondary' : 'primary'}
+                    size="sm"
+                    onClick={() => updateChannel(name, { enabled: !cfg.enabled })}
+                  >
+                    {cfg.enabled ? 'Disable' : 'Enable'}
+                  </Button>
+                </div>
+              </div>
+            </Card>
+          ))}
+        </div>
+      )}
+
       {tab === 'notifications' && (
         <Card padding="lg">
-          <CardHeader title="Notification Preferences" subtitle="Choose what alerts you receive" />
+          <CardHeader title="Automated Alert Triggers" subtitle="Control which operational anomalies generate bell notifications" />
           <div className="space-y-1 max-w-2xl">
             {[
-              {
-                key: 'lowStock' as const,
-                label: 'Low Stock Alerts',
-                desc: 'Get notified when products fall below reorder level',
-              },
-              {
-                key: 'revenueSummary' as const,
-                label: 'Daily Revenue Summary',
-                desc: 'Receive a daily summary of revenue performance',
-              },
-              {
-                key: 'aiRecs' as const,
-                label: 'AI Recommendations',
-                desc: 'Get notified when new recommendations are generated',
-              },
-              {
-                key: 'weeklyReport' as const,
-                label: 'Weekly Performance Report',
-                desc: 'Receive a comprehensive weekly report every Monday',
-              },
-              {
-                key: 'atRiskCustomers' as const,
-                label: 'At-Risk Customer Alerts',
-                desc: 'Get alerted when high-value customers become at-risk',
-              },
+              { key: 'lowStock' as const, label: 'Low Stock & Stockout Alerts', desc: 'Generate alert immediately when SKU falls below reorder level' },
+              { key: 'aiRecs' as const, label: 'AI Recommendation Scans', desc: 'Notify managers when new pricing, restock, or clearance actions are detected' },
+              { key: 'atRiskCustomers' as const, label: 'VIP At-Risk Churn Alerts', desc: 'Alert when Champions or Loyal customers drop into At-Risk RFM segment' },
+              { key: 'revenueSummary' as const, label: 'Daily Revenue Digest', desc: 'Track daily gross profit and order volume milestones' },
+              { key: 'weeklyReport' as const, label: 'Weekly Performance Snapshot', desc: 'Compile week-over-week growth summary every Monday' },
             ].map((item) => (
-              <div
-                key={item.key}
-                className="flex items-center justify-between py-3 border-b border-ink-100 last:border-0"
-              >
+              <div key={item.key} className="flex items-center justify-between py-3 border-b border-ink-100 last:border-0">
                 <div>
                   <div className="text-sm font-medium text-ink-900">{item.label}</div>
                   <div className="text-xs text-ink-400 mt-0.5">{item.desc}</div>
                 </div>
-                <Toggle
-                  on={settings.notifications[item.key]}
-                  onChange={() => toggleNotif(item.key, item.label)}
-                />
+                <Toggle on={settings.notifications[item.key]} onChange={() => toggleNotif(item.key, item.label)} />
               </div>
             ))}
           </div>
         </Card>
       )}
 
-      {tab === 'integrations' && (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {[
-            {
-              name: 'Shopify',
-              desc: 'E-commerce platform integration',
-              color: 'bg-success-50 text-success-600',
-            },
-            {
-              name: 'WooCommerce',
-              desc: 'WordPress e-commerce plugin',
-              color: 'bg-ink-100 text-ink-600',
-            },
-            {
-              name: 'Shopee',
-              desc: 'Southeast Asia marketplace',
-              color: 'bg-success-50 text-success-600',
-            },
-            {
-              name: 'Lazada',
-              desc: 'Southeast Asia marketplace',
-              color: 'bg-ink-100 text-ink-600',
-            },
-          ].map((int) => {
-            const isConnected = !!settings.integrations[int.name];
-            return (
-              <Card key={int.name} padding="lg">
-                <div className="flex items-start justify-between mb-3">
-                  <div className="flex items-center gap-3">
-                    <div className={`w-10 h-10 rounded-lg flex items-center justify-center ${int.color}`}>
-                      <Zap className="w-5 h-5" />
-                    </div>
-                    <div>
-                      <div className="text-sm font-semibold text-ink-900">{int.name}</div>
-                      <div className="text-xs text-ink-400">{int.desc}</div>
-                    </div>
-                  </div>
-                  {isConnected && (
-                    <Badge variant="success" dot>
-                      Connected
-                    </Badge>
-                  )}
+      {tab === 'telemetry' && (
+        <Card padding="lg">
+          <div className="flex items-center gap-2.5 mb-4">
+            <Database className="w-5 h-5 text-brand-600" />
+            <div>
+              <h3 className="text-base font-semibold text-ink-900">Live MySQL Workspace Telemetry</h3>
+              <p className="text-xs text-ink-500">Real-time record counts queried directly from your SRMS database</p>
+            </div>
+          </div>
+          <div className="space-y-4 max-w-2xl">
+            {[
+              { label: 'Active Catalog SKUs', value: telemetry.products_count, max: Math.max(500, telemetry.products_count), color: 'bg-brand-600' },
+              { label: 'Total Historical Orders', value: telemetry.orders_total, max: Math.max(5000, telemetry.orders_total), color: 'bg-success-600' },
+              { label: 'Customer RFM Profiles', value: telemetry.customers_count, max: Math.max(1000, telemetry.customers_count), color: 'bg-info-600' },
+              { label: 'AI Recommendations Logged', value: telemetry.recommendations_count, max: Math.max(100, telemetry.recommendations_count), color: 'bg-warning-600' },
+              { label: 'Staff & Admin Accounts', value: telemetry.users_count, max: 25, color: 'bg-brand-600' },
+            ].map((u) => (
+              <div key={u.label}>
+                <div className="flex items-center justify-between mb-1.5">
+                  <span className="text-sm text-ink-600">{u.label}</span>
+                  <span className="text-sm font-semibold text-ink-900">
+                    {u.value.toLocaleString()} records
+                  </span>
                 </div>
-                <Button
-                  variant={isConnected ? 'secondary' : 'primary'}
-                  size="sm"
-                  className="w-full"
-                  onClick={() => toggleIntegration(int.name)}
-                >
-                  {isConnected ? 'Disconnect' : 'Connect'}
-                </Button>
-              </Card>
-            );
-          })}
-        </div>
-      )}
-
-      {tab === 'billing' && (
-        <div className="space-y-6">
-          <Card padding="lg">
-            <CardHeader title="Current Plan" subtitle="Your subscription details" />
-            <div className="flex items-center justify-between flex-wrap gap-4">
-              <div>
-                <div className="flex items-center gap-2 mb-1">
-                  <span className="text-lg font-bold text-ink-900">Business Plan</span>
-                  <Badge variant="brand" dot>
-                    Active
-                  </Badge>
-                </div>
-                <div className="text-sm text-ink-500">₫2,500,000/month · Renews on Nov 15, 2026</div>
+                <Progress value={u.value} max={u.max} color={u.color} />
               </div>
-              <Button
-                variant="primary"
-                onClick={() =>
-                  addToast?.({
-                    type: 'info',
-                    title: 'Subscription',
-                    message:
-                      'Plan management portal is currently under maintenance. Contact support for enterprise upgrades.',
-                  })
-                }
-              >
-                Upgrade Plan
-              </Button>
-            </div>
-          </Card>
-
-          <Card padding="lg">
-            <CardHeader title="Usage" subtitle="Current billing cycle consumption" />
-            <div className="space-y-4 max-w-2xl">
-              {[
-                { label: 'Products Tracked', value: 248, max: 500, color: 'bg-brand-600' },
-                { label: 'Orders This Month', value: 2482, max: 5000, color: 'bg-success-600' },
-                { label: 'AI Recommendations', value: 47, max: 100, color: 'bg-info-600' },
-                { label: 'Storage Used', value: 3.2, max: 10, color: 'bg-warning-600', unit: 'GB' },
-              ].map((u) => (
-                <div key={u.label}>
-                  <div className="flex items-center justify-between mb-1.5">
-                    <span className="text-sm text-ink-600">{u.label}</span>
-                    <span className="text-sm font-medium text-ink-900">
-                      {u.value}
-                      {u.unit ? u.unit : ''} / {u.max}
-                      {u.unit ? u.unit : ''}
-                    </span>
-                  </div>
-                  <Progress value={u.value} max={u.max} color={u.color} />
-                </div>
-              ))}
-            </div>
-          </Card>
-        </div>
+            ))}
+          </div>
+        </Card>
       )}
     </div>
   );

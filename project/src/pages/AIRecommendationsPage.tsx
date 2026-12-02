@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/Button';
 import { Modal } from '@/components/ui/Modal';
 import { Tabs } from '@/components/ui/Tabs';
 import { RecommendationCard } from '@/components/InsightCard';
-import { Sparkles, AlertTriangle, CheckCircle2, Clock } from 'lucide-react';
+import { Sparkles, AlertTriangle, CheckCircle2, Clock, RefreshCw } from 'lucide-react';
 import api from '@/services/api';
 import { getCurrentUser } from '@/lib/auth';
 
@@ -16,6 +16,8 @@ export function AIRecommendationsPage({ addToast }: PageProps) {
   const [tab, setTab] = useState('all');
   const [recommendations, setRecommendations] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [scanning, setScanning] = useState(false);
+  const [applying, setApplying] = useState(false);
   const [applyRec, setApplyRec] = useState<any>(null);
   const [dismissRec, setDismissRec] = useState<any>(null);
 
@@ -35,6 +37,23 @@ export function AIRecommendationsPage({ addToast }: PageProps) {
     fetchRecommendations();
   }, []);
 
+  const handleRunScan = async () => {
+    setScanning(true);
+    try {
+      const res = await api.post('/recommendations/generate');
+      addToast?.({
+        type: 'success',
+        title: 'AI Engine Scan Complete',
+        message: res.data.message || `Generated ${res.data.generated ?? 0} new recommendations.`,
+      });
+      await fetchRecommendations();
+    } catch (err: any) {
+      addToast?.({ type: 'error', title: 'Scan Failed', message: err.response?.data?.detail || 'Could not run AI scan.' });
+    } finally {
+      setScanning(false);
+    }
+  };
+
   const filtered = tab === 'all' ? recommendations : recommendations.filter((r) => r.type === tab);
 
   const counts = {
@@ -51,14 +70,24 @@ export function AIRecommendationsPage({ addToast }: PageProps) {
 
   const confirmApply = async () => {
     if (!applyRec) return;
+    setApplying(true);
     try {
-      await api.post(`/recommendations/${applyRec.id}/apply`);
-      addToast?.({ type: 'success', title: 'Recommendation applied', message: 'The recommendation has been successfully applied.' });
+      const res = await api.post(`/recommendations/${applyRec.id}/apply`);
+      addToast?.({
+        type: 'success',
+        title: 'Action Executed',
+        message: res.data.execution_summary || res.data.message || 'The recommendation has been applied.',
+      });
       setApplyRec(null);
       fetchRecommendations();
-    } catch (error) {
-      console.error(error);
-      addToast?.({ type: 'error', title: 'Action failed', message: 'Could not apply recommendation.' });
+    } catch (err: any) {
+      addToast?.({
+        type: 'error',
+        title: 'Action failed',
+        message: err.response?.data?.detail || err.response?.data?.message || 'Could not apply recommendation.',
+      });
+    } finally {
+      setApplying(false);
     }
   };
 
@@ -83,8 +112,21 @@ export function AIRecommendationsPage({ addToast }: PageProps) {
     <div className="space-y-6 animate-fade-in">
       <PageHeader
         title="Recommendations"
-        subtitle="AI-generated actions to optimize revenue, inventory, and customer engagement."
+        subtitle="Closed-loop AI actions that automatically update pricing, restock inventory, or launch campaigns."
         breadcrumbs={[{ label: 'Intelligence' }, { label: 'Recommendations' }]}
+        actions={
+          canManage ? (
+            <Button
+              variant="primary"
+              size="md"
+              loading={scanning}
+              icon={<RefreshCw className="w-4 h-4" />}
+              onClick={handleRunScan}
+            >
+              Scan Data & Recompute RFM
+            </Button>
+          ) : undefined
+        }
       />
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -111,7 +153,7 @@ export function AIRecommendationsPage({ addToast }: PageProps) {
             <div className="w-10 h-10 rounded-lg bg-success-50 flex items-center justify-center"><CheckCircle2 className="w-5 h-5 text-success-600" /></div>
             <div>
               <div className="text-2xl font-bold text-ink-900">{applied}</div>
-              <div className="text-sm text-ink-500">Applied</div>
+              <div className="text-sm text-ink-500">Applied & Tracked</div>
             </div>
           </div>
         </Card>
@@ -149,7 +191,7 @@ export function AIRecommendationsPage({ addToast }: PageProps) {
               <Sparkles className="w-6 h-6 text-ink-400" />
             </div>
             <h3 className="text-sm font-semibold text-ink-800">No recommendations found</h3>
-            <p className="text-sm text-ink-500 mt-1 max-w-sm">There are no recommendations in this category.</p>
+            <p className="text-sm text-ink-500 mt-1 max-w-sm">Click "Scan Data & Recompute RFM" to analyze latest sales and stock.</p>
           </div>
         </Card>
       )}
@@ -158,25 +200,25 @@ export function AIRecommendationsPage({ addToast }: PageProps) {
       <Modal
         open={!!applyRec}
         onClose={() => setApplyRec(null)}
-        title="Apply Recommendation"
+        title="Execute AI Recommendation"
         footer={
           <>
             <Button variant="secondary" onClick={() => setApplyRec(null)}>Cancel</Button>
-            <Button variant="primary" onClick={confirmApply}>Confirm & Apply</Button>
+            <Button variant="primary" loading={applying} onClick={confirmApply}>Confirm & Execute</Button>
           </>
         }
       >
-        <p className="text-sm text-ink-600 mb-4">Are you sure you want to apply the following action?</p>
+        <p className="text-sm text-ink-600 mb-4">Confirming this action will immediately apply changes to your live database:</p>
         {applyRec && (
           <div className="bg-ink-50 p-4 rounded-lg border border-ink-100">
-             <div className="font-semibold text-ink-900 mb-1">{applyRec.title}</div>
-             <div className="text-ink-700 text-sm">{applyRec.action}</div>
-             {applyRec.type === 'pricing' && (
-                <div className="mt-3 text-xs text-brand-600 font-medium bg-brand-50 p-2 rounded">
-                  <AlertTriangle className="w-3 h-3 inline-block mr-1 -mt-0.5" />
-                  This will automatically update the product price in the database.
-                </div>
-             )}
+            <div className="font-semibold text-ink-900 mb-1">{applyRec.title}</div>
+            <div className="text-ink-700 text-sm">{applyRec.action}</div>
+            <div className="mt-3 text-xs text-brand-600 font-medium bg-brand-50 p-2 rounded">
+              <AlertTriangle className="w-3 h-3 inline-block mr-1 -mt-0.5" />
+              {applyRec.type === 'pricing' && 'Automatically updates SKU selling price and logs price history.'}
+              {applyRec.type === 'inventory' && 'Logs an automated IN restock transaction and updates warehouse units.'}
+              {(applyRec.type === 'promotion' || applyRec.type === 'customer') && 'Automatically launches an active promotional campaign in Promotions.'}
+            </div>
           </div>
         )}
       </Modal>
@@ -193,7 +235,7 @@ export function AIRecommendationsPage({ addToast }: PageProps) {
           </>
         }
       >
-        <p className="text-sm text-ink-600">Are you sure you want to dismiss this recommendation? It will be marked as rejected and removed from your pending list.</p>
+        <p className="text-sm text-ink-600">Are you sure you want to dismiss this recommendation? This decision will be recorded in the Activity Log.</p>
       </Modal>
     </div>
   );

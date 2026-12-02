@@ -121,3 +121,44 @@ export function isPageAccessible(roleId: number | undefined, page: PageId): bool
 
   return false;
 }
+
+const PERMISSION_MATRIX: Record<string, UserRole[]> = {
+  'dashboard.view': ['admin', 'director', 'manager'],
+  'revenue_analytics.view': ['admin', 'director', 'manager'],
+  'product_analytics.view': ['admin', 'director', 'manager'],
+  'customer_analytics.view': ['admin', 'director', 'manager', 'customer_service'],
+  'customer.view': ['admin', 'director', 'manager', 'customer_service'],
+  'customer.create': ['admin', 'staff'],
+  'customer.update': ['admin', 'customer_service'],
+  'forecast.view': ['admin', 'director', 'manager'],
+  'insights.view': ['admin', 'director', 'manager'],
+  'recommendations.view': ['admin', 'director', 'manager'],
+  'recommendations.action': ['admin', 'manager'],
+  'products.view': ['admin', 'director', 'manager', 'staff'],
+  'products.manage': ['admin'],
+  'inventory.view': ['admin', 'director', 'manager', 'staff'],
+  'inventory.adjust': ['admin', 'manager'],
+  'orders.view': ['admin', 'director', 'manager', 'staff'],
+  'orders.create': ['admin', 'staff'],
+  'orders.import': ['admin', 'manager'],
+  'orders.update_progress': ['admin', 'staff'],
+  'orders.cancel_refund': ['admin', 'manager'],
+  'promotions.view': ['admin', 'director', 'manager', 'staff'],
+  'promotions.manage': ['admin', 'manager'],
+  'activity_logs.view': ['admin', 'director'],
+  'system.manage': ['admin'],
+};
+
+export function hasPermission(user: AuthUser | null | undefined, permission: string): boolean {
+  if (!user) return false;
+  const roleMap: Record<number, UserRole> = {
+    1: 'admin',
+    2: 'manager',
+    3: 'staff',
+    4: 'director',
+    5: 'customer_service',
+  };
+  const roleName = (user.role || roleMap[user.role_id]) as UserRole | undefined;
+  if (!roleName) return false;
+  return (PERMISSION_MATRIX[permission] || []).includes(roleName);
+}

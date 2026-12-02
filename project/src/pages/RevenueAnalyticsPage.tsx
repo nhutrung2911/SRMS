@@ -9,10 +9,11 @@ import { BarChart } from '@/components/charts/BarChart';
 import { DonutChart } from '@/components/charts/DonutChart';
 import { formatCurrency } from '@/data';
 import type { Kpi, TrendPoint } from '@/types';
-import { Calendar, Download, ChevronDown, Loader2 } from 'lucide-react';
+import { Calendar, Download, ChevronDown, Loader2, AlertTriangle } from 'lucide-react';
+import { Badge } from '@/components/ui/Badge';
 import api from '@/services/api';
 
-export function RevenueAnalyticsPage({ addToast }: PageProps) {
+export function RevenueAnalyticsPage({ navigate, addToast }: PageProps) {
   const [range, setRange] = useState('30_days');
   const [loading, setLoading] = useState(true);
 
@@ -22,6 +23,9 @@ export function RevenueAnalyticsPage({ addToast }: PageProps) {
   const [categoryRevenue, setCategoryRevenue] = useState<{ category: string; revenue: number; color: string }[]>([]);
   const [segmentRevenue, setSegmentRevenue] = useState<{ segment: string; revenue: number; color: string; share: number }[]>([]);
   const [topProducts, setTopProducts] = useState<{ product: string; sku: string; revenue: number; color: string }[]>([]);
+  const [profitWaterfall, setProfitWaterfall] = useState<any[]>([]);
+  const [channelBreakdown, setChannelBreakdown] = useState<any[]>([]);
+  const [lossOrders, setLossOrders] = useState<any[]>([]);
 
   useEffect(() => {
     let isMounted = true;
@@ -37,6 +41,9 @@ export function RevenueAnalyticsPage({ addToast }: PageProps) {
         setCategoryRevenue(data.category_revenue || []);
         setSegmentRevenue(data.segment_revenue || []);
         setTopProducts(data.top_products || []);
+        setProfitWaterfall(data.profit_waterfall || []);
+        setChannelBreakdown(data.channel_breakdown || []);
+        setLossOrders(data.loss_making_orders || []);
       } catch (err: any) {
         console.error('Failed to fetch revenue analytics:', err);
         addToast?.({
@@ -127,6 +134,134 @@ export function RevenueAnalyticsPage({ addToast }: PageProps) {
       ) : (
         <>
           <KpiGrid kpis={kpis} />
+
+          {/* True Net Profit Waterfall & Omnichannel Breakdown */}
+          {profitWaterfall.length > 0 && (
+            <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
+              <Card padding="lg" className="xl:col-span-6">
+                <CardHeader
+                  title="True Net Profit Waterfall (P&L)"
+                  subtitle="Gross Revenue minus Discounts, COGS, Platform Fees, Shipping & Affiliate"
+                />
+                <div className="space-y-3 mt-2">
+                  {(() => {
+                    const grossBase = Math.max(1, Math.abs(profitWaterfall[0]?.amount || 1));
+                    return profitWaterfall.map((item) => {
+                      const absAmt = Math.abs(item.amount || 0);
+                      const pct = Math.min(100, (absAmt / grossBase) * 100);
+                      const isResult = item.type === 'result';
+                      const isDeduction = item.type === 'deduction';
+                      return (
+                        <div key={item.step} className={isResult ? 'pt-2 border-t border-ink-200' : ''}>
+                          <div className="flex items-center justify-between gap-2 text-xs sm:text-sm mb-1">
+                            <span className={isResult ? 'font-bold text-ink-900' : 'font-medium text-ink-700'}>
+                              {item.label}
+                            </span>
+                            <div className="flex items-center gap-2 tabular-nums">
+                              <span className="text-[11px] text-ink-400">
+                                {((absAmt / grossBase) * 100).toFixed(1)}%
+                              </span>
+                              <span
+                                className={`font-semibold ${
+                                  isResult
+                                    ? item.amount >= 0
+                                      ? 'text-success-600'
+                                      : 'text-danger-600'
+                                    : isDeduction
+                                    ? 'text-danger-600'
+                                    : 'text-brand-700'
+                                }`}
+                              >
+                                {item.amount < 0 ? '-' : ''}
+                                {formatCurrency(absAmt, false)}
+                              </span>
+                            </div>
+                          </div>
+                          <div className="h-2.5 w-full bg-ink-100 rounded-full overflow-hidden">
+                            <div
+                              className="h-full rounded-full transition-all duration-500"
+                              style={{ width: `${Math.max(pct, absAmt > 0 ? 1.5 : 0)}%`, backgroundColor: item.color }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    });
+                  })()}
+                </div>
+              </Card>
+
+              <Card padding="lg" className="xl:col-span-6">
+                <CardHeader
+                  title="Omnichannel Profitability"
+                  subtitle="Compare real net margin and platform fee drain across channels"
+                />
+                <div className="overflow-x-auto mt-2">
+                  <table className="w-full text-xs sm:text-sm text-left">
+                    <thead>
+                      <tr className="border-b border-ink-100 text-[11px] font-semibold text-ink-500 uppercase tracking-wider">
+                        <th className="py-2 px-2">Channel</th>
+                        <th className="py-2 px-2 text-right">Orders</th>
+                        <th className="py-2 px-2 text-right">Revenue</th>
+                        <th className="py-2 px-2 text-right">Fees</th>
+                        <th className="py-2 px-2 text-right">Net Profit</th>
+                        <th className="py-2 px-2 text-right">Net %</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-ink-100">
+                      {channelBreakdown.map((ch) => (
+                        <tr key={ch.channel} className="hover:bg-ink-50">
+                          <td className="py-2.5 px-2 font-medium text-ink-900 whitespace-nowrap">
+                            <div className="flex items-center gap-2">
+                              <span className="w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: ch.color }} />
+                              {ch.channel}
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-2 text-right tabular-nums text-ink-600">{ch.orders.toLocaleString()}</td>
+                          <td className="py-2.5 px-2 text-right tabular-nums font-medium text-ink-900">{formatCurrency(ch.revenue)}</td>
+                          <td className="py-2.5 px-2 text-right tabular-nums text-danger-600">
+                            {ch.total_fees > 0 ? `-${formatCurrency(ch.total_fees)} (${ch.fee_ratio_pct}%)` : '₫0'}
+                          </td>
+                          <td className={`py-2.5 px-2 text-right tabular-nums font-semibold ${ch.net_profit < 0 ? 'text-danger-600' : 'text-success-600'}`}>
+                            {formatCurrency(ch.net_profit)}
+                          </td>
+                          <td className="py-2.5 px-2 text-right tabular-nums">
+                            <Badge variant={ch.net_margin_pct >= 15 ? 'success' : ch.net_margin_pct >= 0 ? 'warning' : 'danger'}>
+                              {ch.net_margin_pct}%
+                            </Badge>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                {lossOrders.length > 0 && (
+                  <div className="mt-4 pt-3 border-t border-ink-100">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-danger-700 mb-2">
+                      <AlertTriangle className="w-3.5 h-3.5" />
+                      Top Hidden Loss-Making Orders (Negative Net Profit)
+                    </div>
+                    <div className="space-y-1.5">
+                      {lossOrders.map((lo) => (
+                        <div
+                          key={lo.id}
+                          onClick={() => navigate('orders', { orderId: String(lo.id) })}
+                          className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-danger-50/50 hover:bg-danger-50 cursor-pointer text-xs"
+                        >
+                          <span className="font-medium text-ink-900 truncate">
+                            #{lo.id} {lo.external_order_code ? `(${lo.external_order_code})` : ''} · {lo.channel}
+                          </span>
+                          <span className="font-bold text-danger-600 tabular-nums whitespace-nowrap">
+                            {formatCurrency(lo.net_profit, false)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </Card>
+            </div>
+          )}
 
           {/* Trend Section */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

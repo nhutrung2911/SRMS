@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect } from 'react';
 import type { PageProps } from './types';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Card } from '@/components/ui/Card';
@@ -7,26 +7,43 @@ import { Button } from '@/components/ui/Button';
 import { DataTable } from '@/components/ui/DataTable';
 import { Drawer } from '@/components/ui/Drawer';
 import { Modal } from '@/components/ui/Modal';
-import { Search, ChevronDown, CheckCircle2, Clock, Package, Truck, XCircle, Plus, Trash2 } from 'lucide-react';
+import { ImportOrdersModal } from '@/components/ImportOrdersModal';
+import { Search, ChevronDown, ChevronLeft, ChevronRight, Plus, Trash2, Upload } from 'lucide-react';
 import api from '@/services/api';
+import { getCurrentUser, hasPermission } from '@/lib/auth';
 
 const statusVariant: Record<string, 'success' | 'info' | 'warning' | 'danger' | 'neutral'> = {
   Completed: 'success', Processing: 'info', Confirmed: 'info', Pending: 'warning', Cancelled: 'danger', Refunded: 'neutral',
+};
+
+const channelBadgeVariant: Record<string, 'brand' | 'info' | 'warning' | 'success' | 'neutral'> = {
+  Shopee: 'warning',
+  'TikTok Shop': 'brand',
+  KiotViet: 'info',
+  'Website / D2C': 'success',
+  POS: 'neutral',
 };
 
 const formatCurrency = (val: number) => {
   return new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(val);
 };
 
-export function OrdersPage({ navigate, initialOrderId, addToast }: PageProps & { initialOrderId?: string }) {
-  const user = JSON.parse(localStorage.getItem('user') || '{}');
-  const canCancelOrRefund = user.role_id === 1 || user.role_id === 2; // Admin, Manager
-  const canCreateOrder = user.role_id === 1 || user.role_id === 3; // Admin, Staff
-  const canUpdateProgress = user.role_id === 1 || user.role_id === 3; // Admin, Staff
+export function OrdersPage({ initialOrderId, addToast }: PageProps & { initialOrderId?: string }) {
+  const user = getCurrentUser();
+  const canCancelOrRefund = hasPermission(user, 'orders.cancel_refund');
+  const canCreateOrder = hasPermission(user, 'orders.create');
+  const canImportOrders = hasPermission(user, 'orders.import');
+  const canUpdateProgress = hasPermission(user, 'orders.update_progress');
 
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [status, setStatus] = useState('all');
+  const [channelFilter, setChannelFilter] = useState('all');
+  const [importOpen, setImportOpen] = useState(false);
   const [orders, setOrders] = useState<any[]>([]);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+  const [totalRecords, setTotalRecords] = useState(0);
   const [loading, setLoading] = useState(true);
 
   // Detail Drawer state
@@ -88,11 +105,30 @@ export function OrdersPage({ navigate, initialOrderId, addToast }: PageProps & {
     }
   };
 
-  const fetchOrders = async () => {
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(search);
+      setCurrentPage(1);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [search]);
+
+  const fetchOrders = async (page = currentPage) => {
+    setLoading(true);
     try {
-      const res = await api.get('/orders');
-      // If backend uses pagination, it returns data in res.data.data
-      setOrders(res.data.data || res.data);
+      const res = await api.get('/orders', {
+        params: {
+          page,
+          per_page: 20,
+          search: debouncedSearch || undefined,
+          status: status !== 'all' ? status : undefined,
+          channel: channelFilter !== 'all' ? channelFilter : undefined,
+        },
+      });
+      setOrders(res.data.data || res.data || []);
+      setCurrentPage(res.data.current_page || 1);
+      setTotalPages(res.data.last_page || 1);
+      setTotalRecords(res.data.total ?? (res.data.data?.length || 0));
     } catch (err) {
       addToast?.({ type: 'error', title: 'Error', message: 'Failed to fetch orders' });
     } finally {
@@ -101,7 +137,10 @@ export function OrdersPage({ navigate, initialOrderId, addToast }: PageProps & {
   };
 
   useEffect(() => {
-    fetchOrders();
+    fetchOrders(currentPage);
+  }, [currentPage, debouncedSearch, status, channelFilter]);
+
+  useEffect(() => {
     if (initialOrderId) setDrawerOrder(initialOrderId);
   }, [initialOrderId]);
 
@@ -149,12 +188,6 @@ export function OrdersPage({ navigate, initialOrderId, addToast }: PageProps & {
       setUpdatingStatus(false);
     }
   };
-
-  const filtered = orders.filter((o) => {
-    if (search && !o.id.toString().includes(search) && !o.customer_name.toLowerCase().includes(search.toLowerCase())) return false;
-    if (status !== 'all' && o.status.toLowerCase() !== status.toLowerCase()) return false;
-    return true;
-  });
 
   const handleAddItem = () => {
     setNewOrder({
@@ -228,53 +261,140 @@ export function OrdersPage({ navigate, initialOrderId, addToast }: PageProps & {
         subtitle="Track and manage customer orders across all channels."
         breadcrumbs={[{ label: 'Commerce' }, { label: 'Orders' }]}
         actions={
-          canCreateOrder ? (
-            <Button variant="primary" onClick={() => { loadReferenceData(); setIsCreating(true); }} icon={<Plus className="w-4 h-4" />}>
-              Create Order
-            </Button>
-          ) : undefined
+          <div className="flex items-center gap-2 flex-wrap">
+            {canImportOrders && (
+              <Button variant="secondary" onClick={() => setImportOpen(true)} icon={<Upload className="w-4 h-4" />}>
+                Import Excel (Shopee / TikTok / KiotViet)
+              </Button>
+            )}
+            {canCreateOrder && (
+              <Button variant="primary" onClick={() => { loadReferenceData(); setIsCreating(true); }} icon={<Plus className="w-4 h-4" />}>
+                Create Order
+              </Button>
+            )}
+          </div>
         }
       />
 
       <Card padding="md">
-        <div className="flex flex-wrap items-center gap-3 mb-4">
-          <div className="relative flex-1 min-w-[200px]">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-ink-400" />
-            <input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search by order ID or customer..."
-              className="w-full h-9 pl-9 pr-4 rounded-lg border border-ink-200 bg-white text-sm focus:outline-none focus:border-brand-500"
-            />
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+          <div className="flex flex-wrap items-center gap-3 flex-1">
+            <div className="relative flex-1 min-w-[200px] max-w-sm">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-ink-400" />
+              <input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search order ID, marketplace code, or customer..."
+                className="w-full h-9 pl-9 pr-4 rounded-lg border border-ink-200 bg-white text-sm focus:outline-none focus:border-brand-500"
+              />
+            </div>
+            <div className="relative">
+              <select
+                value={channelFilter}
+                onChange={(e) => {
+                  setChannelFilter(e.target.value);
+                  setCurrentPage(1);
+                }}
+                className="appearance-none h-9 pl-3 pr-8 rounded-lg border border-ink-200 bg-white text-sm text-ink-700 focus:outline-none focus:border-brand-500 cursor-pointer"
+              >
+                <option value="all">All Channels</option>
+                <option value="Shopee">Shopee</option>
+                <option value="TikTok Shop">TikTok Shop</option>
+                <option value="KiotViet">KiotViet</option>
+                <option value="Website / D2C">Website / D2C</option>
+                <option value="POS">POS</option>
+              </select>
+              <ChevronDown className="absolute right-2 top-1/2 -translate-y-1/2 w-4 h-4 text-ink-400 pointer-events-none" />
+            </div>
+            <div className="relative">
+              <select
+                value={status}
+                onChange={(e) => {
+                  setStatus(e.target.value);
+                  setCurrentPage(1);
+                }}
+                className="appearance-none h-9 pl-3 pr-8 rounded-lg border border-ink-200 bg-white text-sm text-ink-700 focus:outline-none focus:border-brand-500 cursor-pointer capitalize"
+              >
+                <option value="all">All Statuses</option>
+                <option value="Completed">Completed</option>
+                <option value="Processing">Processing</option>
+                <option value="Pending">Pending</option>
+                <option value="Cancelled">Cancelled</option>
+                <option value="Refunded">Refunded</option>
+              </select>
+              <ChevronDown className="absolute right-2 top-1/2 -translate-y-1/2 w-4 h-4 text-ink-400 pointer-events-none" />
+            </div>
           </div>
-          <div className="relative">
-            <select
-              value={status}
-              onChange={(e) => setStatus(e.target.value)}
-              className="appearance-none h-9 pl-3 pr-8 rounded-lg border border-ink-200 bg-white text-sm text-ink-700 focus:outline-none focus:border-brand-500 cursor-pointer capitalize"
+
+          <div className="flex items-center gap-2 text-sm">
+            <span className="text-ink-500 mr-1">Total: {totalRecords}</span>
+            <button
+              disabled={currentPage <= 1}
+              onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+              className="p-1.5 rounded bg-ink-100 text-ink-600 disabled:opacity-40"
             >
-              <option value="all">All Statuses</option>
-              <option value="completed">Completed</option>
-              <option value="processing">Processing</option>
-              <option value="pending">Pending</option>
-              <option value="cancelled">Cancelled</option>
-              <option value="refunded">Refunded</option>
-            </select>
-            <ChevronDown className="absolute right-2 top-1/2 -translate-y-1/2 w-4 h-4 text-ink-400 pointer-events-none" />
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+            <span className="text-xs font-medium text-ink-700 px-1">
+              {currentPage} / {totalPages}
+            </span>
+            <button
+              disabled={currentPage >= totalPages}
+              onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+              className="p-1.5 rounded bg-ink-100 text-ink-600 disabled:opacity-40"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
           </div>
         </div>
 
         <DataTable<any>
           columns={[
-            { key: 'id', label: 'Order ID', render: (o) => <span className="font-medium text-ink-900">#{o.id}</span> },
+            {
+              key: 'id',
+              label: 'Order',
+              render: (o) => (
+                <div>
+                  <div className="font-medium text-ink-900">#{o.id}</div>
+                  {o.external_order_code && (
+                    <div className="text-[11px] text-ink-400">{o.external_order_code}</div>
+                  )}
+                </div>
+              ),
+            },
+            {
+              key: 'channel',
+              label: 'Channel',
+              render: (o) => (
+                <Badge variant={channelBadgeVariant[o.channel || 'POS'] || 'neutral'}>
+                  {o.channel || 'POS'}
+                </Badge>
+              ),
+            },
             { key: 'customer_name', label: 'Customer' },
-            { key: 'order_date', label: 'Date', render: (o) => new Date(o.order_date).toLocaleDateString() },
-            { key: 'final_amount', label: 'Total', align: 'right', render: (o) => formatCurrency(o.final_amount) },
-            { key: 'status', label: 'Status', align: 'center', render: (o) => (
-              <Badge variant={statusVariant[o.status] || 'neutral'} dot>{o.status}</Badge>
-            )},
+            { key: 'order_date', label: 'Date', render: (o) => new Date(o.order_date).toLocaleDateString('vi-VN') },
+            { key: 'final_amount', label: 'Revenue', align: 'right', render: (o) => formatCurrency(o.final_amount) },
+            {
+              key: 'net_profit',
+              label: 'Net Profit',
+              align: 'right',
+              render: (o) => {
+                if (o.net_profit === null || o.net_profit === undefined) return <span className="text-ink-400 text-xs">—</span>;
+                return (
+                  <span className={`font-semibold ${o.net_profit < 0 ? 'text-danger-600' : 'text-success-600'}`}>
+                    {formatCurrency(o.net_profit)}
+                  </span>
+                );
+              },
+            },
+            {
+              key: 'status',
+              label: 'Status',
+              align: 'center',
+              render: (o) => <Badge variant={statusVariant[o.status] || 'neutral'} dot>{o.status}</Badge>,
+            },
           ]}
-          data={filtered}
+          data={orders}
           rowKey={(o) => o.id.toString()}
           onRowClick={(o) => setDrawerOrder(o.id.toString())}
           isLoading={loading}
@@ -531,6 +651,13 @@ export function OrdersPage({ navigate, initialOrderId, addToast }: PageProps & {
           </div>
         </div>
       </Modal>
+
+      <ImportOrdersModal
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        onSuccess={() => fetchOrders(1)}
+        addToast={addToast}
+      />
     </div>
   );
 }

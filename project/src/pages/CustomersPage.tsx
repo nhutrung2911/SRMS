@@ -34,6 +34,7 @@ export function CustomersPage({ navigate, addToast }: PageProps) {
   const user = getCurrentUser();
   const canCreateCustomer = user?.role_id === 1;
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [segment, setSegment] = useState('all');
   const [loading, setLoading] = useState(true);
   
@@ -89,10 +90,12 @@ export function CustomersPage({ navigate, addToast }: PageProps) {
     }
   };
 
-  const fetchAnalytics = async (page = 1, filterSegment = 'all') => {
+  const fetchAnalytics = async (page = 1, filterSegment = 'all', searchQuery = debouncedSearch) => {
     setLoading(true);
     try {
-      const res = await api.get(`/analytics/customers?page=${page}&segment=${filterSegment}`);
+      const res = await api.get('/analytics/customers', {
+        params: { page, segment: filterSegment, search: searchQuery || undefined },
+      });
       const data = res.data;
 
       // Map KPIs
@@ -141,17 +144,18 @@ export function CustomersPage({ navigate, addToast }: PageProps) {
   };
 
   useEffect(() => {
-    fetchAnalytics(currentPage, segment);
-  }, [currentPage, segment]);
+    const timer = setTimeout(() => {
+      setDebouncedSearch(search);
+      setCurrentPage(1);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [search]);
 
-  // Client-side search filtering (since we didn't implement backend search yet)
-  const filtered = useMemo(() => {
-    if (!search) return customers;
-    return customers.filter((c) => 
-      c.name.toLowerCase().includes(search.toLowerCase()) || 
-      c.email.toLowerCase().includes(search.toLowerCase())
-    );
-  }, [search, customers]);
+  useEffect(() => {
+    fetchAnalytics(currentPage, segment, debouncedSearch);
+  }, [currentPage, segment, debouncedSearch]);
+
+  const filtered = useMemo(() => customers, [customers]);
 
   if (loading && kpis.length === 0) {
     return <div className="h-full flex items-center justify-center p-12 text-ink-500">Loading analytics...</div>;
@@ -225,7 +229,7 @@ export function CustomersPage({ navigate, addToast }: PageProps) {
               <input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search currently loaded customers..."
+                placeholder="Search all customers by name, phone, email..."
                 className="w-full h-9 pl-9 pr-4 rounded-lg border border-ink-200 bg-white text-sm focus:outline-none focus:border-brand-500"
               />
             </div>
