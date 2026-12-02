@@ -8,7 +8,7 @@ import { DataTable } from '@/components/ui/DataTable';
 import { Drawer } from '@/components/ui/Drawer';
 import { Modal } from '@/components/ui/Modal';
 import { ImportOrdersModal } from '@/components/ImportOrdersModal';
-import { Search, ChevronDown, ChevronLeft, ChevronRight, Plus, Trash2, Upload } from 'lucide-react';
+import { Search, ChevronDown, ChevronLeft, ChevronRight, Plus, Trash2, Upload, QrCode, XCircle } from 'lucide-react';
 import api from '@/services/api';
 import { getCurrentUser, hasPermission } from '@/lib/auth';
 
@@ -40,6 +40,8 @@ export function OrdersPage({ initialOrderId, addToast }: PageProps & { initialOr
   const [status, setStatus] = useState('all');
   const [channelFilter, setChannelFilter] = useState('all');
   const [importOpen, setImportOpen] = useState(false);
+  const [vietqr, setVietqr] = useState<{ bankBin: string; bankName: string; accountNo: string; accountName: string; template: string } | null>(null);
+  const [showQr, setShowQr] = useState(false);
   const [orders, setOrders] = useState<any[]>([]);
   const [currentPage, setCurrentPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
@@ -139,6 +141,10 @@ export function OrdersPage({ initialOrderId, addToast }: PageProps & { initialOr
   useEffect(() => {
     fetchOrders(currentPage);
   }, [currentPage, debouncedSearch, status, channelFilter]);
+
+  useEffect(() => {
+    api.get('/settings/vietqr-config').then((res) => setVietqr(res.data)).catch(() => {});
+  }, []);
 
   useEffect(() => {
     if (initialOrderId) setDrawerOrder(initialOrderId);
@@ -473,10 +479,53 @@ export function OrdersPage({ initialOrderId, addToast }: PageProps & { initialOr
             </div>
 
             <div className="bg-white rounded-lg p-4 border border-ink-200 space-y-2">
+              <div className="flex justify-between text-sm"><span className="text-ink-500">Channel</span><Badge variant={channelBadgeVariant[detail.channel || 'POS'] || 'neutral'}>{detail.channel || 'POS'}</Badge></div>
               <div className="flex justify-between text-sm"><span className="text-ink-500">Total Before Discount</span><span className="text-ink-900 font-medium">{formatCurrency(detail.total_amount)}</span></div>
               <div className="flex justify-between text-sm"><span className="text-ink-500">Total Discount</span><span className="text-danger-600 font-medium">-{formatCurrency(detail.discount_amount)}</span></div>
-              <div className="flex justify-between text-base font-bold pt-3 mt-3 border-t border-ink-100"><span className="text-ink-900">Final Amount</span><span className="text-brand-600">{formatCurrency(detail.final_amount)}</span></div>
+              <div className="flex justify-between text-base font-bold pt-3 mt-2 border-t border-ink-100"><span className="text-ink-900">Final Amount</span><span className="text-brand-600">{formatCurrency(detail.final_amount)}</span></div>
+              {(detail.platform_fee > 0 || detail.shipping_fee_seller > 0 || detail.affiliate_fee > 0) && (
+                <div className="pt-2 mt-2 border-t border-dashed border-ink-200 space-y-1 text-xs">
+                  <div className="flex justify-between text-ink-500"><span>Platform Fee</span><span className="text-danger-600">-{formatCurrency(detail.platform_fee)}</span></div>
+                  <div className="flex justify-between text-ink-500"><span>Seller Shipping Fee</span><span className="text-danger-600">-{formatCurrency(detail.shipping_fee_seller)}</span></div>
+                  <div className="flex justify-between text-ink-500"><span>Affiliate / Ads Fee</span><span className="text-danger-600">-{formatCurrency(detail.affiliate_fee)}</span></div>
+                  {detail.net_profit !== null && detail.net_profit !== undefined && (
+                    <div className="flex justify-between font-bold pt-1 text-sm">
+                      <span className="text-ink-800">True Net Profit</span>
+                      <span className={detail.net_profit < 0 ? 'text-danger-600' : 'text-success-600'}>{formatCurrency(detail.net_profit)}</span>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
+
+            {vietqr && vietqr.accountNo && detail.status !== 'Cancelled' && detail.status !== 'Refunded' && (
+              <div className="bg-brand-50/40 border border-brand-200 rounded-xl p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <QrCode className="w-4 h-4 text-brand-600" />
+                    <span className="text-sm font-semibold text-ink-900">VietQR Quick Payment</span>
+                  </div>
+                  <Button variant="secondary" size="sm" onClick={() => setShowQr((s) => !s)}>
+                    {showQr ? 'Hide QR' : 'Show VietQR'}
+                  </Button>
+                </div>
+                {showQr && (
+                  <div className="mt-3 flex flex-col items-center gap-2 text-center">
+                    <img
+                      src={`https://img.vietqr.io/image/${vietqr.bankBin}-${vietqr.accountNo}-${vietqr.template || 'compact2'}.png?amount=${Math.round(detail.final_amount)}&addInfo=${encodeURIComponent(`SRMS DH${detail.id}`)}&accountName=${encodeURIComponent(vietqr.accountName || '')}`}
+                      alt="VietQR Payment Code"
+                      className="w-56 h-auto rounded-lg border border-ink-200 bg-white p-1.5 shadow-sm"
+                    />
+                    <div className="text-xs text-ink-600">
+                      <strong>{vietqr.bankName}</strong> · STK: <strong className="font-mono">{vietqr.accountNo}</strong> ({vietqr.accountName})
+                    </div>
+                    <div className="text-[11px] text-ink-500">
+                      Nội dung CK: <span className="font-mono font-semibold text-brand-700">SRMS DH{detail.id}</span>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
             
             {(detail.status === 'Refunded' || detail.status === 'Cancelled') && (
               <div className="bg-danger-50 text-danger-700 p-3 rounded-lg text-sm flex gap-2 items-start">

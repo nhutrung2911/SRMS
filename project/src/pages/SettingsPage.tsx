@@ -42,7 +42,29 @@ interface WorkspaceSettings {
     atRiskCustomers: boolean;
   };
   channels: Record<string, { enabled: boolean; defaultFeePercent: number }>;
+  payment: {
+    bankBin: string;
+    bankName: string;
+    accountNo: string;
+    accountName: string;
+    template: string;
+  };
+  integrations: {
+    geminiApiKey: string;
+    telegramBotToken: string;
+    telegramChatId: string;
+  };
 }
+
+const VIETQR_BANKS = [
+  { bin: '970422', name: 'MB Bank' },
+  { bin: '970436', name: 'Vietcombank' },
+  { bin: '970407', name: 'Techcombank' },
+  { bin: '970416', name: 'ACB' },
+  { bin: '970418', name: 'BIDV' },
+  { bin: '970432', name: 'VPBank' },
+  { bin: '970423', name: 'TPBank' },
+];
 
 const FALLBACK_SETTINGS: WorkspaceSettings = {
   general: {
@@ -66,15 +88,30 @@ const FALLBACK_SETTINGS: WorkspaceSettings = {
     'Website / D2C': { enabled: true, defaultFeePercent: 2.5 },
     'KiotViet / POS': { enabled: false, defaultFeePercent: 0.0 },
   },
+  payment: {
+    bankBin: '970422',
+    bankName: 'MB Bank',
+    accountNo: '0987654321',
+    accountName: 'SRMS STORE',
+    template: 'compact2',
+  },
+  integrations: {
+    geminiApiKey: '',
+    telegramBotToken: '',
+    telegramChatId: '',
+  },
 };
 
 export function SettingsPage({ addToast }: Partial<PageProps>) {
   const [tab, setTab] = useState('general');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [testingTg, setTestingTg] = useState(false);
 
   const [settings, setSettings] = useState<WorkspaceSettings>(FALLBACK_SETTINGS);
   const [generalForm, setGeneralForm] = useState(FALLBACK_SETTINGS.general);
+  const [paymentForm, setPaymentForm] = useState(FALLBACK_SETTINGS.payment);
+  const [integrationsForm, setIntegrationsForm] = useState(FALLBACK_SETTINGS.integrations);
   const [telemetry, setTelemetry] = useState({
     products_count: 0,
     orders_total: 0,
@@ -93,6 +130,8 @@ export function SettingsPage({ addToast }: Partial<PageProps>) {
         if (res.data.settings) {
           setSettings(res.data.settings);
           setGeneralForm(res.data.settings.general);
+          if (res.data.settings.payment) setPaymentForm(res.data.settings.payment);
+          if (res.data.settings.integrations) setIntegrationsForm(res.data.settings.integrations);
         }
         if (res.data.telemetry) {
           setTelemetry(res.data.telemetry);
@@ -178,6 +217,7 @@ export function SettingsPage({ addToast }: Partial<PageProps>) {
           tabs={[
             { id: 'general', label: 'General & Thresholds' },
             { id: 'channels', label: 'Sales Channels & Fees' },
+            { id: 'integrations', label: 'VietQR, AI & Telegram' },
             { id: 'notifications', label: 'Alert Rules' },
             { id: 'telemetry', label: 'System Telemetry' },
           ]}
@@ -308,6 +348,120 @@ export function SettingsPage({ addToast }: Partial<PageProps>) {
               </div>
             </Card>
           ))}
+        </div>
+      )}
+
+      {tab === 'integrations' && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <Card padding="lg">
+            <CardHeader title="VietQR Bank Account" subtitle="Auto-generates dynamic transfer QR codes inside Order Details" />
+            <div className="space-y-3">
+              <div>
+                <label className={labelClass}>Bank</label>
+                <select
+                  value={paymentForm.bankBin}
+                  onChange={(e) => {
+                    const b = VIETQR_BANKS.find((x) => x.bin === e.target.value);
+                    setPaymentForm((p) => ({ ...p, bankBin: e.target.value, bankName: b?.name || p.bankName }));
+                  }}
+                  className={inputClass}
+                >
+                  {VIETQR_BANKS.map((b) => (
+                    <option key={b.bin} value={b.bin}>{b.name} ({b.bin})</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className={labelClass}>Account Number</label>
+                <input
+                  type="text"
+                  value={paymentForm.accountNo}
+                  onChange={(e) => setPaymentForm((p) => ({ ...p, accountNo: e.target.value }))}
+                  className={inputClass}
+                  placeholder="0987654321"
+                />
+              </div>
+              <div>
+                <label className={labelClass}>Account Holder Name</label>
+                <input
+                  type="text"
+                  value={paymentForm.accountName}
+                  onChange={(e) => setPaymentForm((p) => ({ ...p, accountName: e.target.value }))}
+                  className={inputClass}
+                  placeholder="NGUYEN VAN A"
+                />
+              </div>
+              <Button
+                variant="primary"
+                loading={saving}
+                onClick={() => persistToBackend({ ...settings, payment: paymentForm }, 'VietQR payment settings saved.')}
+              >
+                Save VietQR Account
+              </Button>
+            </div>
+          </Card>
+
+          <Card padding="lg">
+            <CardHeader title="Gemini AI Copilot & Telegram Alerts" subtitle="Optional free API keys for LLM chat and instant Telegram alerts" />
+            <div className="space-y-3">
+              <div>
+                <label className={labelClass}>Google Gemini API Key (Optional — Free Tier)</label>
+                <input
+                  type="password"
+                  value={integrationsForm.geminiApiKey}
+                  onChange={(e) => setIntegrationsForm((p) => ({ ...p, geminiApiKey: e.target.value }))}
+                  className={inputClass}
+                  placeholder="Leave blank to use built-in Live SQL Analytics Engine"
+                />
+              </div>
+              <div>
+                <label className={labelClass}>Telegram Bot Token</label>
+                <input
+                  type="password"
+                  value={integrationsForm.telegramBotToken}
+                  onChange={(e) => setIntegrationsForm((p) => ({ ...p, telegramBotToken: e.target.value }))}
+                  className={inputClass}
+                  placeholder="123456:ABC-DEF..."
+                />
+              </div>
+              <div>
+                <label className={labelClass}>Telegram Chat ID</label>
+                <input
+                  type="text"
+                  value={integrationsForm.telegramChatId}
+                  onChange={(e) => setIntegrationsForm((p) => ({ ...p, telegramChatId: e.target.value }))}
+                  className={inputClass}
+                  placeholder="-1001234567890"
+                />
+              </div>
+              <div className="flex items-center gap-2 flex-wrap pt-1">
+                <Button
+                  variant="primary"
+                  loading={saving}
+                  onClick={() => persistToBackend({ ...settings, integrations: integrationsForm }, 'AI & Telegram keys saved.')}
+                >
+                  Save Integrations
+                </Button>
+                <Button
+                  variant="secondary"
+                  loading={testingTg}
+                  onClick={async () => {
+                    setTestingTg(true);
+                    try {
+                      const res = await api.post('/settings/test-telegram');
+                      addToast?.({ type: 'success', title: 'Telegram Sent', message: res.data.message });
+                    } catch (err: any) {
+                      addToast?.({ type: 'error', title: 'Telegram Error', message: err.response?.data?.detail || 'Check token & chat ID.' });
+                    } finally {
+                      setTestingTg(false);
+                    }
+                  }}
+                >
+                  Send Test Telegram Alert
+                </Button>
+              </div>
+            </div>
+          </Card>
         </div>
       )}
 

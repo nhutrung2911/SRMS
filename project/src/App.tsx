@@ -28,7 +28,8 @@ import { SettingsPage } from '@/pages/SettingsPage';
 import { ProfilePage } from '@/pages/ProfilePage';
 import { ActivityLogsPage } from '@/pages/ActivityLogsPage';
 import { LoginPage } from '@/pages/LoginPage';
-import { getCurrentUser, getDefaultPageForRole, isPageAccessible } from '@/lib/auth';
+import { getCurrentUser, getDefaultPageForRole, isPageAccessible, hasPermission } from '@/lib/auth';
+import { AiCopilotWidget } from '@/components/AiCopilotWidget';
 
 function resolveInitialRoute(): RouteState {
   const token = localStorage.getItem('token');
@@ -250,6 +251,9 @@ function App() {
           </ErrorBoundary>
         </main>
       </div>
+      {hasPermission(getCurrentUser(), 'insights.view') && (
+        <AiCopilotWidget onNavigate={navigate} />
+      )}
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />
     </div>
   );
