@@ -1,56 +1,100 @@
 from datetime import datetime, date
-from typing import Optional, List
+from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
-from sqlalchemy import desc, func
+from sqlalchemy import desc, or_, cast, String
 from app.database import get_db
 from app.models import (
     Order, OrderDetail, Product, Customer, Promotion, Payment,
-    InventoryTransaction, RevenueDaily, User
+    InventoryTransaction, RevenueDaily, Notification, User
 )
 from app.permissions import require_permission, PermissionService
 from app.auth import get_current_user
 from app.schemas import OrderCreateRequest, OrderUpdateRequest
 from app.services.activity_logger import ActivityLogger
+from app.services.rfm_service import RfmService
 
 router = APIRouter(prefix="/api", tags=["Orders"])
 
 @router.get("/orders")
 def list_orders(
+    page: int = Query(1, ge=1),
+    per_page: int = Query(20, ge=1, le=200),
+    search: Optional[str] = Query(None),
+    status_filter: Optional[str] = Query(None, alias="status"),
+    channel: Optional[str] = Query(None),
     current_user: User = Depends(require_permission("orders.view")),
     db: Session = Depends(get_db)
 ):
-    orders = db.query(
+    query = db.query(
         Order.id,
         Order.customer_id,
         Order.staff_id,
+        Order.channel,
+        Order.external_order_code,
         Order.total_amount,
         Order.discount_amount,
         Order.final_amount,
+        Order.platform_fee,
+        Order.shipping_fee_seller,
+        Order.affiliate_fee,
+        Order.net_profit,
         Order.status,
         Order.order_date,
         Order.created_at,
         Order.updated_at,
         Customer.name.label("customer_name")
-    ).join(Customer, Order.customer_id == Customer.id)\
-     .order_by(desc(Order.order_date)).all()
+    ).join(Customer, Order.customer_id == Customer.id)
 
-    return [
+    if search and search.strip():
+        term = search.strip()
+        like_t = f"%{term}%"
+        if term.isdigit():
+            query = query.filter(or_(Order.id == int(term), Order.external_order_code.ilike(like_t), Customer.name.ilike(like_t)))
+        else:
+            query = query.filter(or_(cast(Order.id, String).ilike(like_t), Order.external_order_code.ilike(like_t), Customer.name.ilike(like_t)))
+
+    if status_filter and status_filter.lower() != "all":
+        query = query.filter(Order.status.ilike(status_filter.strip()))
+
+    if channel and channel.lower() != "all":
+        query = query.filter(Order.channel == channel.strip())
+
+    total = query.count()
+    rows = query.order_by(desc(Order.order_date), desc(Order.id))\
+                .offset((page - 1) * per_page).limit(per_page).all()
+
+    data = [
         {
             "id": o.id,
             "customer_id": o.customer_id,
             "staff_id": o.staff_id,
+            "channel": o.channel or "POS",
+            "external_order_code": o.external_order_code,
             "total_amount": float(o.total_amount or 0),
             "discount_amount": float(o.discount_amount or 0),
             "final_amount": float(o.final_amount or 0),
+            "platform_fee": float(o.platform_fee or 0),
+            "shipping_fee_seller": float(o.shipping_fee_seller or 0),
+            "affiliate_fee": float(o.affiliate_fee or 0),
+            "net_profit": float(o.net_profit) if o.net_profit is not None else None,
             "status": o.status,
             "order_date": o.order_date.isoformat() if o.order_date else None,
             "created_at": o.created_at.isoformat() if o.created_at else None,
             "updated_at": o.updated_at.isoformat() if o.updated_at else None,
             "customer_name": o.customer_name
         }
-        for o in orders
+        for o in rows
     ]
+
+    last_page = max(1, (total + per_page - 1) // per_page)
+    return {
+        "data": data,
+        "current_page": page,
+        "per_page": per_page,
+        "total": total,
+        "last_page": last_page,
+    }
 
 @router.get("/orders/{order_id}")
 def get_order_detail(
@@ -103,9 +147,15 @@ def get_order_detail(
         "id": order.id,
         "customer_id": order.customer_id,
         "staff_id": order.staff_id,
+        "channel": order.channel or "POS",
+        "external_order_code": order.external_order_code,
         "total_amount": float(order.total_amount or 0),
         "discount_amount": float(order.discount_amount or 0),
         "final_amount": float(order.final_amount or 0),
+        "platform_fee": float(order.platform_fee or 0),
+        "shipping_fee_seller": float(order.shipping_fee_seller or 0),
+        "affiliate_fee": float(order.affiliate_fee or 0),
+        "net_profit": float(order.net_profit) if order.net_profit is not None else None,
         "status": order.status,
         "order_date": order.order_date.isoformat() if order.order_date else None,
         "created_at": order.created_at.isoformat() if order.created_at else None,
@@ -153,7 +203,7 @@ def create_order(
                 else:
                     item_discount = float(promo.discount_value) * item.quantity
 
-        item_total = item_total_before_discount - item_discount
+        item_total = max(0.0, item_total_before_discount - item_discount)
         item_profit = item_total - (float(product.cost_price) * item.quantity)
 
         total_amount += item_total_before_discount
@@ -186,20 +236,15 @@ def create_order(
     db.flush()
 
     for item_data in items_to_create:
-        detail = OrderDetail(
-            order_id=order.id,
-            **item_data
-        )
-        db.add(detail)
+        db.add(OrderDetail(order_id=order.id, **item_data))
 
-    payment = Payment(
+    db.add(Payment(
         order_id=order.id,
         payment_method=payload.payment_method,
         amount=final_amount,
         status="Unpaid",
         created_at=now
-    )
-    db.add(payment)
+    ))
     db.commit()
 
     return {"message": "Order created successfully", "id": order.id}
@@ -236,12 +281,11 @@ def update_order_status(
 
     now = datetime.utcnow()
     order_day = order.order_date.date() if order.order_date else date.today()
+    needs_rfm_recompute = False
 
     try:
-        # Transition TO Completed
         if new_status == "Completed" and old_status != "Completed":
             total_profit = 0.0
-
             for item in order.items:
                 product = db.query(Product).filter(Product.id == item.product_id).with_for_update().first()
                 if product.stock_quantity < item.quantity:
@@ -251,7 +295,21 @@ def update_order_status(
                     )
 
                 product.stock_quantity -= item.quantity
-                it = InventoryTransaction(
+                if product.stock_quantity == 0:
+                    product.status = "Out of Stock"
+
+                if product.stock_quantity <= product.reorder_level:
+                    db.add(Notification(
+                        type="inventory",
+                        severity="danger" if product.stock_quantity == 0 else "warning",
+                        title=f"Cảnh báo tồn kho: {product.name} còn {product.stock_quantity} sp",
+                        message=f"Đơn #{order.id} vừa hoàn tất làm tồn kho chạm ngưỡng cảnh báo ({product.reorder_level} sp).",
+                        target_page="inventory",
+                        target_id=str(product.id),
+                        created_at=now,
+                    ))
+
+                db.add(InventoryTransaction(
                     product_id=item.product_id,
                     user_id=current_user.id,
                     type="OUT",
@@ -260,18 +318,16 @@ def update_order_status(
                     reference_id=order.id,
                     note=f"Order {order.id} completed",
                     created_at=now
-                )
-                db.add(it)
+                ))
                 total_profit += float(item.profit or 0)
 
-            # Update customer metrics
             cust = db.query(Customer).filter(Customer.id == order.customer_id).first()
             if cust:
                 cust.total_spending = float(cust.total_spending or 0) + float(order.final_amount)
                 cust.total_orders = (cust.total_orders or 0) + 1
                 cust.last_purchase_date = now
+                needs_rfm_recompute = True
 
-            # Update RevenueDaily
             daily = db.query(RevenueDaily).filter(RevenueDaily.date == order_day).first()
             if daily:
                 daily.total_revenue = float(daily.total_revenue or 0) + float(order.final_amount)
@@ -279,25 +335,24 @@ def update_order_status(
                 daily.total_orders = (daily.total_orders or 0) + 1
                 daily.updated_at = now
             else:
-                daily = RevenueDaily(
+                db.add(RevenueDaily(
                     date=order_day,
                     total_revenue=float(order.final_amount),
                     total_profit=total_profit,
                     total_orders=1,
                     created_at=now,
                     updated_at=now
-                )
-                db.add(daily)
+                ))
 
-        # Transition TO Refunded from Completed
         if new_status == "Refunded" and old_status == "Completed":
             total_profit = 0.0
-
             for item in order.items:
                 product = db.query(Product).filter(Product.id == item.product_id).first()
                 product.stock_quantity += item.quantity
+                if product.status == "Out of Stock" and product.stock_quantity > 0:
+                    product.status = "Active"
 
-                it = InventoryTransaction(
+                db.add(InventoryTransaction(
                     product_id=item.product_id,
                     user_id=current_user.id,
                     type="IN",
@@ -306,17 +361,15 @@ def update_order_status(
                     reference_id=order.id,
                     note=f"Order {order.id} refunded - Restock",
                     created_at=now
-                )
-                db.add(it)
+                ))
                 total_profit += float(item.profit or 0)
 
-            # Revert customer metrics
             cust = db.query(Customer).filter(Customer.id == order.customer_id).first()
             if cust:
                 cust.total_spending = max(0.0, float(cust.total_spending or 0) - float(order.final_amount))
                 cust.total_orders = max(0, (cust.total_orders or 0) - 1)
+                needs_rfm_recompute = True
 
-            # Revert RevenueDaily
             daily = db.query(RevenueDaily).filter(RevenueDaily.date == order_day).first()
             if daily:
                 daily.total_revenue = float(daily.total_revenue or 0) - float(order.final_amount)
@@ -327,6 +380,10 @@ def update_order_status(
         order.status = new_status
         order.updated_at = now
         db.commit()
+
+        # Closed-Loop: Automatically recompute customer RFM segmentation on Completed / Refunded
+        if needs_rfm_recompute:
+            RfmService.recompute_for_customer(db, order.customer_id)
 
         if new_status == "Cancelled":
             ActivityLogger.log(
@@ -362,7 +419,7 @@ def get_reference_customers(
     current_user: User = Depends(require_permission("orders.view")),
     db: Session = Depends(get_db)
 ):
-    customers = db.query(Customer.id, Customer.name, Customer.phone).all()
+    customers = db.query(Customer.id, Customer.name, Customer.phone).order_by(desc(Customer.id)).all()
     return [{"id": c.id, "name": c.name, "phone": c.phone} for c in customers]
 
 @router.get("/reference/promotions")

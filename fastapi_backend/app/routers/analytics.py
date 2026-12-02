@@ -99,6 +99,7 @@ def get_product_analytics(
 @router.get("/customers")
 def get_customer_analytics(
     segment: str = Query("all"),
+    search: Optional[str] = Query(None),
     page: int = Query(1),
     per_page: int = Query(15),
     current_user: User = Depends(require_permission("customer_analytics.view")),
@@ -162,6 +163,16 @@ def get_customer_analytics(
         Customer.last_purchase_date.label("lastPurchase")
     ).outerjoin(CustomerSegment, Customer.id == CustomerSegment.customer_id)
 
+    if search and search.strip():
+        like_t = f"%{search.strip()}%"
+        query = query.filter(
+            or_(
+                Customer.name.ilike(like_t),
+                Customer.email.ilike(like_t),
+                Customer.phone.ilike(like_t),
+            )
+        )
+
     if segment != "all":
         seg_map = {
             "champion": "Champions",
@@ -175,7 +186,8 @@ def get_customer_analytics(
         query = query.filter(CustomerSegment.segment_name == db_seg)
 
     total_rows = query.count()
-    rows = query.offset((page - 1) * per_page).limit(per_page).all()
+    rows = query.order_by(desc(Customer.total_spending), desc(Customer.id))\
+                .offset((page - 1) * per_page).limit(per_page).all()
 
     data_list = []
     for r in rows:
@@ -247,7 +259,9 @@ def get_revenue_analytics(
         days = 365
 
     today = date.today()
-    latest_date_rec = db.query(func.max(RevenueDaily.date)).scalar()
+    latest_date_rec = db.query(func.max(RevenueDaily.date)).filter(RevenueDaily.total_orders > 0).scalar()
+    if not latest_date_rec:
+        latest_date_rec = db.query(func.max(RevenueDaily.date)).scalar()
     anchor = latest_date_rec if latest_date_rec else today
 
     start_curr = anchor - timedelta(days=days - 1)
@@ -428,11 +442,113 @@ def get_revenue_analytics(
         for p in top_p
     ]
 
+    # 6. True Net Profit Waterfall (Gross Revenue -> Discounts -> COGS -> Platform/Shipping/Affiliate Fees -> Net Profit)
+    wf_orders = db.query(
+        func.coalesce(func.sum(Order.total_amount), 0),
+        func.coalesce(func.sum(Order.discount_amount), 0),
+        func.coalesce(func.sum(Order.final_amount), 0),
+        func.coalesce(func.sum(Order.platform_fee), 0),
+        func.coalesce(func.sum(Order.shipping_fee_seller), 0),
+        func.coalesce(func.sum(Order.affiliate_fee), 0),
+    ).filter(Order.status == "Completed").first()
+
+    wf_cogs_val = db.query(
+        func.coalesce(func.sum(OrderDetail.cost_price * OrderDetail.quantity), 0)
+    ).join(Order, OrderDetail.order_id == Order.id)\
+     .filter(Order.status == "Completed").scalar() or 0
+
+    wf_gross = float(wf_orders[0] or 0)
+    wf_disc = float(wf_orders[1] or 0)
+    wf_net_rev = float(wf_orders[2] or 0)
+    wf_cogs = float(wf_cogs_val or 0)
+    wf_plat = float(wf_orders[3] or 0)
+    wf_ship = float(wf_orders[4] or 0)
+    wf_aff = float(wf_orders[5] or 0)
+    wf_net_profit = wf_net_rev - wf_cogs - wf_plat - wf_ship - wf_aff
+
+    profit_waterfall = [
+        {"step": "Gross Revenue", "label": "Doanh thu gộp", "amount": round(wf_gross), "type": "total", "color": "#1E66F3"},
+        {"step": "Discounts", "label": "Giảm giá & Voucher", "amount": -round(wf_disc), "type": "deduction", "color": "#F59E0B"},
+        {"step": "COGS", "label": "Giá vốn hàng bán (COGS)", "amount": -round(wf_cogs), "type": "deduction", "color": "#64748B"},
+        {"step": "Platform Fees", "label": "Phí sàn TMĐT", "amount": -round(wf_plat), "type": "deduction", "color": "#EF4444"},
+        {"step": "Shipping & Ads", "label": "Phí Ship & Affiliate", "amount": -round(wf_ship + wf_aff), "type": "deduction", "color": "#EC4899"},
+        {"step": "True Net Profit", "label": "Lợi nhuận ròng thực", "amount": round(wf_net_profit), "type": "result", "color": "#10B981" if wf_net_profit >= 0 else "#DC2626"},
+    ]
+
+    # 7. Omnichannel Profitability Breakdown
+    channel_colors = {
+        "Shopee": "#EE4D2D",
+        "TikTok Shop": "#111827",
+        "KiotViet": "#0EA5E9",
+        "Website / D2C": "#1E66F3",
+        "POS": "#10B981",
+    }
+    ch_rows = db.query(
+        func.coalesce(Order.channel, "POS").label("channel"),
+        func.count(Order.id).label("orders"),
+        func.coalesce(func.sum(Order.final_amount), 0).label("revenue"),
+        func.coalesce(func.sum(Order.platform_fee + Order.shipping_fee_seller + Order.affiliate_fee), 0).label("fees"),
+    ).filter(Order.status == "Completed")\
+     .group_by(func.coalesce(Order.channel, "POS"))\
+     .order_by(desc("revenue")).all()
+
+    ch_cogs_map = dict(
+        db.query(
+            func.coalesce(Order.channel, "POS"),
+            func.coalesce(func.sum(OrderDetail.cost_price * OrderDetail.quantity), 0)
+        ).join(Order, OrderDetail.order_id == Order.id)
+         .filter(Order.status == "Completed")
+         .group_by(func.coalesce(Order.channel, "POS")).all()
+    )
+
+    channel_breakdown = []
+    for ch_r in ch_rows:
+        ch_name = ch_r[0] or "POS"
+        ch_ord = int(ch_r[1] or 0)
+        ch_rev = float(ch_r[2] or 0)
+        ch_fees = float(ch_r[3] or 0)
+        ch_cogs = float(ch_cogs_map.get(ch_name, 0) or 0)
+        ch_net = ch_rev - ch_cogs - ch_fees
+        channel_breakdown.append({
+            "channel": ch_name,
+            "orders": ch_ord,
+            "revenue": round(ch_rev),
+            "cogs": round(ch_cogs),
+            "total_fees": round(ch_fees),
+            "net_profit": round(ch_net),
+            "fee_ratio_pct": round((ch_fees / ch_rev) * 100, 1) if ch_rev > 0 else 0.0,
+            "net_margin_pct": round((ch_net / ch_rev) * 100, 1) if ch_rev > 0 else 0.0,
+            "color": channel_colors.get(ch_name, "#6366F1"),
+        })
+
+    # 8. Hidden Loss-Making Orders (net_profit < 0)
+    loss_rows = db.query(Order, Customer.name)\
+        .join(Customer, Order.customer_id == Customer.id)\
+        .filter(Order.status == "Completed", Order.net_profit.isnot(None), Order.net_profit < 0)\
+        .order_by(Order.net_profit.asc()).limit(5).all()
+
+    loss_making_orders = [
+        {
+            "id": o.id,
+            "external_order_code": o.external_order_code,
+            "channel": o.channel or "POS",
+            "customer_name": c_name,
+            "order_date": o.order_date.strftime("%Y-%m-%d") if o.order_date else None,
+            "final_amount": round(float(o.final_amount or 0)),
+            "total_fees": round(float((o.platform_fee or 0) + (o.shipping_fee_seller or 0) + (o.affiliate_fee or 0))),
+            "net_profit": round(float(o.net_profit or 0)),
+        }
+        for o, c_name in loss_rows
+    ]
+
     return {
         "range": range,
         "kpis": kpis,
         "monthly_trend": monthly_trend,
         "category_revenue": category_revenue,
         "segment_revenue": segment_revenue,
-        "top_products": top_products
+        "top_products": top_products,
+        "profit_waterfall": profit_waterfall,
+        "channel_breakdown": channel_breakdown,
+        "loss_making_orders": loss_making_orders,
     }
