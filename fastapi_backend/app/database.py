@@ -29,6 +29,12 @@ def ensure_schema_upgrades():
         if "last_login_at" not in user_cols:
             conn.execute(text("ALTER TABLE users ADD COLUMN last_login_at DATETIME NULL"))
             conn.commit()
+        if "google_id" not in user_cols:
+            conn.execute(text("ALTER TABLE users ADD COLUMN google_id VARCHAR(100) NULL"))
+            conn.commit()
+        if "avatar_url" not in user_cols:
+            conn.execute(text("ALTER TABLE users ADD COLUMN avatar_url VARCHAR(500) NULL"))
+            conn.commit()
         if "action_payload" not in rec_cols:
             conn.execute(text("ALTER TABLE recommendations ADD COLUMN action_payload JSON NULL"))
             conn.commit()
@@ -66,6 +72,23 @@ def ensure_schema_upgrades():
                 "VALUES (1, 'SRMS Demo Store', 'srms-demo-store', 'Business', NOW(), NOW())"
             ))
             conn.commit()
+
+        # Ensure the 5 core RBAC roles always exist (critical for fresh Production / TiDB databases)
+        default_roles = [
+            (1, "admin"),
+            (2, "manager"),
+            (3, "staff"),
+            (4, "director"),
+            (5, "customer_service"),
+        ]
+        for r_id, r_name in default_roles:
+            exists = conn.execute(text("SELECT COUNT(*) FROM roles WHERE id = :id"), {"id": r_id}).scalar()
+            if not exists:
+                conn.execute(
+                    text("INSERT INTO roles (id, name, created_at, updated_at) VALUES (:id, :name, NOW(), NOW())"),
+                    {"id": r_id, "name": r_name},
+                )
+        conn.commit()
 
 def get_db():
     db = SessionLocal()

@@ -36,6 +36,8 @@ class User(Base):
     name = Column(String(150), nullable=False)
     email = Column(String(150), unique=True, nullable=False, index=True)
     password = Column(String(255), nullable=False)
+    google_id = Column(String(100), unique=True, nullable=True, index=True)
+    avatar_url = Column(String(500), nullable=True)
     status = Column(String(20), default="Active")
     last_login_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)

@@ -1,10 +1,14 @@
 import re
 import random
+import secrets
 from datetime import datetime, timedelta
 from typing import Optional
+import httpx
 from pydantic import BaseModel
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
+from sqlalchemy import or_
+from app.config import settings
 from app.database import get_db
 from app.models import User, Role, Workspace, Category, Product, Customer, CustomerSegment, Order, OrderDetail
 from app.auth import verify_password, get_password_hash, create_access_token, get_current_user, oauth2_scheme, revoke_token
@@ -23,6 +27,61 @@ class RegisterRequest(BaseModel):
 class DemoLoginRequest(BaseModel):
     role: str = "admin"
 
+class GoogleAuthRequest(BaseModel):
+    credential: str
+    store_name: Optional[str] = None
+    seed_sample_data: bool = True
+
+def _verify_google_id_token(credential: str) -> dict:
+    """Verifies a Google Identity Services ID token against Google's tokeninfo endpoint."""
+    if not settings.GOOGLE_CLIENT_ID:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Google Sign-In is not configured on server (missing GOOGLE_CLIENT_ID).",
+        )
+    try:
+        with httpx.Client(timeout=8.0) as client:
+            resp = client.get(
+                "https://oauth2.googleapis.com/tokeninfo",
+                params={"id_token": credential},
+            )
+    except Exception:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Unable to reach Google authentication service.",
+        )
+
+    if resp.status_code != 200:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired Google credential.",
+        )
+
+    info = resp.json()
+    if info.get("aud") != settings.GOOGLE_CLIENT_ID:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Google token audience mismatch.",
+        )
+    if str(info.get("email_verified", "")).lower() != "true":
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Google account email is not verified.",
+        )
+    email = (info.get("email") or "").strip().lower()
+    sub = (info.get("sub") or "").strip()
+    if not email or not sub:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Incomplete Google profile payload.",
+        )
+    return {
+        "sub": sub,
+        "email": email,
+        "name": (info.get("name") or email.split("@")[0]).strip()[:150],
+        "picture": (info.get("picture") or "").strip()[:500] or None,
+    }
+
 def _slugify(text_val: str) -> str:
     s = re.sub(r"[^a-zA-Z0-9]+", "-", text_val.strip().lower()).strip("-")
     return s[:80] or "store"
@@ -34,6 +93,7 @@ def _user_payload(user: User, db: Session) -> dict:
         "id": user.id,
         "name": user.name,
         "email": user.email,
+        "avatar_url": user.avatar_url,
         "role_id": user.role_id,
         "role": role_name,
         "status": user.status,
@@ -191,6 +251,171 @@ def register_workspace(payload: RegisterRequest, db: Session = Depends(get_db)):
     u_data = _user_payload(owner, db)
     token = create_access_token(data={"sub": str(owner.id), "email": owner.email, "role": u_data["role"], "ws": ws.id})
     return {"message": f"Workspace '{ws.name}' created successfully!", "user": u_data, "token": token}
+
+@router.get("/auth/google/config")
+def get_google_auth_config():
+    return {
+        "enabled": bool(settings.GOOGLE_CLIENT_ID),
+        "client_id": settings.GOOGLE_CLIENT_ID or "",
+    }
+
+@router.post("/auth/google")
+def google_sign_in_or_register(payload: GoogleAuthRequest, db: Session = Depends(get_db)):
+    if not payload.credential or not payload.credential.strip():
+        raise HTTPException(status_code=422, detail="Google credential token is required.")
+
+    g_info = _verify_google_id_token(payload.credential.strip())
+    now = datetime.utcnow()
+
+    existing_user = db.query(User).filter(
+        or_(User.google_id == g_info["sub"], User.email == g_info["email"])
+    ).first()
+
+    if existing_user:
+        if existing_user.status != "Active":
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Tài khoản đã bị khóa")
+        if not existing_user.google_id:
+            existing_user.google_id = g_info["sub"]
+        if g_info["picture"]:
+            existing_user.avatar_url = g_info["picture"]
+        existing_user.last_login_at = now
+        existing_user.updated_at = now
+        db.commit()
+
+        u_data = _user_payload(existing_user, db)
+        token = create_access_token(
+            data={"sub": str(existing_user.id), "email": existing_user.email, "role": u_data["role"], "ws": u_data["workspace_id"]}
+        )
+        return {"user": u_data, "token": token, "is_new_user": False}
+
+    # New Gmail user -> auto-create isolated SaaS Workspace + Admin owner account
+    ws_name = (payload.store_name or f"{g_info['name']}'s Store").strip()[:150]
+    slug = f"{_slugify(ws_name)}-{random.randint(1000, 9999)}"
+    ws = Workspace(
+        name=ws_name,
+        slug=slug,
+        plan="Starter Free",
+        created_at=now,
+        updated_at=now,
+    )
+    db.add(ws)
+    db.flush()
+
+    admin_role = db.query(Role).filter(Role.name == "admin").first()
+    role_id = admin_role.id if admin_role else 1
+
+    owner = User(
+        workspace_id=ws.id,
+        role_id=role_id,
+        name=g_info["name"],
+        email=g_info["email"],
+        password=get_password_hash(secrets.token_urlsafe(32)),
+        google_id=g_info["sub"],
+        avatar_url=g_info["picture"],
+        status="Active",
+        last_login_at=now,
+        created_at=now,
+        updated_at=now,
+    )
+    db.add(owner)
+    db.flush()
+    ws.owner_id = owner.id
+
+    if payload.seed_sample_data:
+        cat = db.query(Category).first()
+        if not cat:
+            cat = Category(name="General", created_at=now, updated_at=now)
+            db.add(cat)
+            db.flush()
+
+        p = Product(
+            workspace_id=ws.id,
+            category_id=cat.id,
+            name="Sản phẩm mẫu đầu tiên",
+            sku=f"WS{ws.id}-G001",
+            cost_price=150000,
+            base_price=320000,
+            current_price=320000,
+            stock_quantity=60,
+            reorder_level=15,
+            status="Active",
+            created_at=now,
+            updated_at=now,
+        )
+        db.add(p)
+        db.flush()
+
+        c = Customer(
+            workspace_id=ws.id,
+            name="Khách hàng Shopee mẫu",
+            phone=f"091{ws.id:07d}"[:10],
+            total_spending=320000,
+            total_orders=1,
+            last_purchase_date=now - timedelta(days=1),
+            created_at=now - timedelta(days=3),
+            updated_at=now,
+        )
+        db.add(c)
+        db.flush()
+        db.add(CustomerSegment(
+            customer_id=c.id, r_score=5, f_score=2, m_score=3,
+            segment_name="Recent", is_vip=False, calculated_at=now
+        ))
+
+        sample_ord = Order(
+            workspace_id=ws.id,
+            customer_id=c.id,
+            staff_id=owner.id,
+            channel="Shopee",
+            external_order_code=f"WS{ws.id}GSP01",
+            total_amount=320000,
+            discount_amount=0,
+            final_amount=320000,
+            platform_fee=46400,
+            shipping_fee_seller=15000,
+            affiliate_fee=0,
+            net_profit=320000 - 150000 - 61400,
+            status="Completed",
+            order_date=now - timedelta(days=1),
+            created_at=now - timedelta(days=1),
+            updated_at=now,
+        )
+        db.add(sample_ord)
+        db.flush()
+        db.add(OrderDetail(
+            order_id=sample_ord.id,
+            product_id=p.id,
+            quantity=1,
+            unit_price=320000,
+            cost_price=150000,
+            discount_amount=0,
+            total=320000,
+            profit=170000,
+        ))
+
+    db.commit()
+    db.refresh(owner)
+
+    ActivityLogger.log(
+        db=db,
+        user_id=owner.id,
+        action="user.registered_google",
+        subject_type="user",
+        subject_id=owner.id,
+        description=f"Created workspace '{ws.name}' via Google Sign-In ({owner.email})",
+        metadata={"workspace_id": ws.id, "email": owner.email},
+    )
+
+    u_data = _user_payload(owner, db)
+    token = create_access_token(
+        data={"sub": str(owner.id), "email": owner.email, "role": u_data["role"], "ws": ws.id}
+    )
+    return {
+        "message": f"Workspace '{ws.name}' created via Google successfully!",
+        "user": u_data,
+        "token": token,
+        "is_new_user": True,
+    }
 
 @router.post("/demo-login")
 def demo_sandbox_login(payload: DemoLoginRequest, db: Session = Depends(get_db)):

@@ -27,5 +27,7 @@ services:
         sync: false
       - key: DB_PASSWORD
         sync: false
+      - key: GOOGLE_CLIENT_ID
+        sync: false
       - key: GEMINI_API_KEY
         sync: false

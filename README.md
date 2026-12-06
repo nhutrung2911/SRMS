@@ -1,12 +1,12 @@
 # SRMS — Smart Revenue Management System
 
-> An intelligent revenue management and optimization platform for SMEs and E-commerce, transforming raw transactional data into actionable business recommendations for decision-makers.
+> An omnichannel revenue intelligence and multi-tenant SaaS platform for SMEs and E-commerce sellers (Shopee, TikTok Shop, POS/KiotViet) — uncovering true net profit after hidden fees and turning transactional data into closed-loop AI business actions.
 
-![Status](https://img.shields.io/badge/status-active%20development-green)
-![Backend](https://img.shields.io/badge/backend-FastAPI%20%28Python%29-009688)
-![Frontend](https://img.shields.io/badge/frontend-React%20%2B%20Vite-blue)
-![Database](https://img.shields.io/badge/database-MySQL%208.0%2B-orange)
-![Security](https://img.shields.io/badge/auth-JWT%205--Role%20RBAC-purple)
+![Status](https://img.shields.io/badge/status-production--ready-green)
+![Backend](https://img.shields.io/badge/backend-FastAPI%20%28Python%203.11%2B%29-009688)
+![Frontend](https://img.shields.io/badge/frontend-React%2018%20%2B%20Vite%20%2B%20TS-blue)
+![Database](https://img.shields.io/badge/database-MySQL%208.0%2B%20%2F%20TiDB%20Cloud-orange)
+![Security](https://img.shields.io/badge/auth-JWT%20%2B%20Google%20OAuth%20%2B%205--Role%20RBAC-purple)
 
 ---
 
@@ -17,10 +17,12 @@
 - [System Architecture](#system-architecture)
 - [Tech Stack](#tech-stack)
 - [Role-Based Access Control (RBAC)](#role-based-access-control-rbac)
+- [Authentication & Gmail OAuth 2.0](#authentication--gmail-oauth-20)
+- [Security Hardening](#security-hardening)
 - [Installation & Getting Started](#installation--getting-started)
+- [Zero-Secret Cloud Deployment](#zero-secret-cloud-deployment)
 - [Directory Structure](#directory-structure)
 - [Core Business Rules](#core-business-rules)
-- [How SRMS Differs from Traditional BI Tools](#how-srms-differs-from-traditional-bi-tools)
 - [Screenshots](#screenshots)
 - [Author](#author)
 
@@ -28,67 +30,58 @@
 
 ## Problem Statement & Objectives
 
-Small and medium-sized retail and e-commerce businesses generate vast quantities of daily sales data but struggle to extract actionable value from it:
-* They cannot pinpoint which products genuinely drive net profit versus those generating hollow revenue.
-* They lack automated mechanisms to identify and retain high-value customer segments before they churn.
-* Promotional campaigns are often run on intuition rather than verified financial ROI.
-* Stagnant inventory ("dead stock") ties up capital while fast-selling items unexpectedly run out of stock.
+Small and medium-sized retail and e-commerce businesses generate vast quantities of daily sales data across marketplaces (Shopee, TikTok Shop) and offline POS systems, yet struggle to see their real bottom line:
+* **Hidden Marketplace Fees:** Gross GMV looks healthy while platform commission, payment fees, seller shipping subsidies, vouchers, and affiliate fees silently erode margins ("bleeding orders").
+* **Passive Reporting:** Traditional dashboards only show past numbers without flagging stockout risks, dead stock, or churning VIP customers.
+* **Disconnected Execution:** Managers have to jump between spreadsheets and ERP tools to reprice items, launch retention vouchers, or audit inventory.
 
-**SRMS** was architected to solve this end-to-end operational bottleneck through a continuous, closed-loop decision cycle:
+**SRMS** closes the entire operational loop:
 
 ```
-Sales Transactions → Real-time Analytics → AI Insights → Actionable Recommendations → Manager Decision → Post-Action Impact Measurement
+Omnichannel Orders (Shopee / TikTok / POS) → True Net Profit Waterfall → AI Insights & Copilot → 1-Click Action Execution → Post-Action Impact Measurement
 ```
-
-> **Key Distinction:** Unlike passive reporting dashboards, SRMS proactively detects operational risks, formulates concrete business recommendations, executes actions with a single click, and continuously tracks post-action financial impact.
 
 ---
 
 ## Key Features
 
-### 📊 Executive Revenue Dashboard
-High-level financial KPIs (Total Revenue, Gross Profit, Profit Margin %, Total Orders, Average Order Value) paired with period-over-period growth comparisons (Today, This Month, This Year) and dynamic revenue trend charts across customizable timeframes (7, 30, and 90 days).
+### 💰 Omnichannel Excel/CSV Import & True Net Profit Waterfall
+Import real order spreadsheets from **Shopee**, **TikTok Shop**, or **KiotViet / POS** in 1 click (with built-in sample template download and dry-run preview). SRMS automatically maps columns, detects hidden fees, and computes a **True Net Profit Waterfall**:
+`GMV → (-) Discounts & Vouchers → (-) COGS → (-) Platform, Shipping & Affiliate Fees → True Net Profit & Real Margin %` (automatically flagging negative-margin "bleeding orders").
 
-### 📈 Multi-Dimensional Revenue Analytics
-Comprehensive performance breakdown across Product Categories, Customer Segments, and historical monthly trends (`%Y-%m`). Identifies Top 8 revenue-generating products without relying on fabricated dimensions or external data sources.
+### 📊 Executive Revenue Dashboard & Multi-Dimensional Analytics
+Real-time KPIs (Total Revenue, True Net Profit, Profit Margin %, Total Orders, AOV) with period-over-period comparisons, dynamic trend charts (7/30/90 days), channel breakdown, category mix, and Top SKU profitability rankings.
+
+### 🤖 AI Business Copilot & Closed-Loop Recommendation Engine
+* **AI Business Copilot:** Floating natural-language assistant grounded in your live workspace database (powered by Google Gemini API when `GEMINI_API_KEY` is configured, with an intelligent deterministic local analytics fallback).
+* **Actionable AI Insights:** Auto-detects stockout risks, dead stock, bleeding SKUs, and at-risk VIP segments. Managers can **Apply** actions (e.g., safe repricing above cost floor, targeted retention vouchers) or **Dismiss** with full audit trails, then benchmark pre- vs. post-action revenue impact.
 
 ### 🔮 Revenue Forecasting & Confidence Intervals
-Projects future sales velocity across 7-day, 30-day, and next-month horizons using a Simple Moving Average (SMA) combined with sample standard deviation ($\sigma$, with $N < 2$ safety guards) to construct an authentic 90% confidence interval ($1.645\sigma$). Employs a robust 2-period baseline comparison to calculate authentic revenue momentum and avoid tautological zero-trends.
-
-### 🧠 AI Insights & Recommendation Engine
-Synthesizes real-time database state across inventory velocity, profit margins, at-risk customer segments, and active promotional campaigns into prioritized, evidence-backed insights. Managers can review quantitative evidence and either **Apply** an automated action (e.g., repricing a slow-moving item or generating a targeted retention voucher) or **Dismiss** it with an audit trail.
+Projects 7-day, 30-day, and next-month sales velocity using Simple Moving Average (SMA) and sample standard deviation ($\sigma$, with $N < 2$ safety guards) to render authentic 90% confidence intervals ($1.645\sigma$).
 
 ### 👥 Customer Analytics & RFM Segmentation
-Automatically clusters customer behavior through algorithmic RFM analysis (Recency, Frequency, Monetary) into distinct operational segments: *Champions, Loyal, Potential Loyalists, Recent, At Risk,* and *Lost*. Includes dedicated customer profile pages displaying order histories, real spending trajectories, and VIP designations derived strictly from database records.
+Clusters customers algorithmically via RFM scoring into *Champions, Loyal, Potential Loyalists, Recent, At Risk,* and *Lost* segments, with full order history timelines and VIP tracking.
 
-### 🛍️ Order Management with ACID Financial Guarantees
-Complete transaction lifecycle (`Pending` $\rightarrow$ `Completed` $\rightarrow$ `Refunded` / `Cancelled`) wrapped in strict database transactions. Automatically calculates promotion discounts, prevents staff from tampering with fixed unit prices, atomically decrements/restores inventory levels, and aggregates customer lifetime spending.
-
-### 📦 Inventory Velocity & Stock Optimization
-Monitors warehouse quantities against calculated sales velocities, categorizing SKU risks (Critical, High, Medium, Low) based on estimated run-out horizons rather than naive unit counts. Supports audit-logged inventory adjustments (IN, OUT, ADJUSTMENT) with complete user attribution.
-
-### 🏷️ Promotion Performance & Financial Ratio
-Enables creation and lifecycle control of promotional campaigns. Evaluates real financial efficacy using Revenue-to-Discount Ratio and Pre/During/Post event analysis to prevent unprofitable discount leaks.
-
-### 🎯 Post-Action Impact Analysis
-Measures the real-world outcome of applied recommendations by benchmarking daily revenue and profit before versus after execution dates, closing the operational feedback loop.
+### 🛍️ Multi-Tenant SaaS & ACID Order Lifecycle
+* **Workspace Isolation:** Every registered store (via email/password or Gmail OAuth) receives a completely isolated multi-tenant workspace (`workspace_id` scoped across all queries).
+* **ACID Orders & Inventory Velocity:** Full `Pending → Completed → Refunded / Cancelled` lifecycle with atomic inventory deduction/restoration, run-out horizon alerts, and immutable audit logs.
 
 ---
 
 ## System Architecture
 
 ```
-┌───────────────────────────┐         REST API (JSON)         ┌───────────────────────────┐
-│         Frontend          │  ────────────────────────────►  │          Backend          │
-│    React 18 + Vite + TS   │  ◄────────────────────────────  │     Laravel 11 Framework  │
-│        (port 5173)        │      Bearer Token (Sanctum)     │        (port 8000)        │
-└───────────────────────────┘                                 └─────────────┬─────────────┘
-                                                                            │
-                                                                            ▼
-                                                               ┌───────────────────────────┐
-                                                               │       MySQL 8.0+ DB       │
-                                                               │   (18 Relational Tables)  │
-                                                               └───────────────────────────┘
+┌─────────────────────────────┐        HTTPS REST API (JSON)        ┌──────────────────────────────┐
+│          Frontend           │  ────────────────────────────────►  │           Backend            │
+│   React 18 + Vite + TS      │  ◄────────────────────────────────  │     FastAPI (Python 3.11+)   │
+│   (Vercel / localhost:5173) │  JWT Bearer + Google Identity (GIS) │    (Render / localhost:8000) │
+└─────────────────────────────┘                                     └──────────────┬───────────────┘
+                                                                                   │ SQLAlchemy ORM
+                                                                                   ▼
+                                                                    ┌──────────────────────────────┐
+                                                                    │   MySQL 8.0+ / TiDB Cloud    │
+                                                                    │  (Multi-Tenant Relational DB)│
+                                                                    └──────────────────────────────┘
 ```
 
 ---
@@ -97,70 +90,117 @@ Measures the real-world outcome of applied recommendations by benchmarking daily
 
 | Layer | Technologies & Libraries |
 |---|---|
-| **Frontend** | React 18, Vite, TypeScript, Tailwind CSS, Lucide Icons, Recharts |
-| **Backend** | Laravel 11 (RESTful Architecture), PHP 8.3 |
-| **Authentication & RBAC** | Laravel Sanctum (Token-based Auth with database-enforced role gates) |
-| **Database** | MySQL 8.0+ (InnoDB, strict foreign keys, composite indexes, pre-aggregated tables) |
-| **Development Environment** | Laragon / Docker (PHP 8.3, MySQL 8.0, Node.js 18+) |
+| **Frontend** | React 18, Vite, TypeScript, Tailwind CSS, Lucide Icons, Recharts, Axios |
+| **Backend** | FastAPI, Python 3.11+, SQLAlchemy 2.0, Pydantic v2, Pandas, OpenPyXL, Uvicorn |
+| **Authentication** | JWT (HS256 + `bcrypt`), Google OAuth 2.0 / Google Identity Services (`POST /api/auth/google`), 5-Role RBAC |
+| **AI / Analytics** | Google Gemini API (optional) + deterministic RFM, SMA Forecast & Rule Engine |
+| **Database** | MySQL 8.0+ / TiDB Cloud Serverless (InnoDB, TLS support, auto-seeding RBAC roles on startup) |
+| **Deployment** | Render (`render.yaml`) + Vercel (`vercel.json`) with zero committed secrets |
 
 ---
 
 ## Role-Based Access Control (RBAC)
 
-The system enforces strict multi-tier permissions across both frontend UI elements and backend controllers:
+Strict permissions are enforced on both the React UI and every FastAPI route dependency:
 
 | Role | Permitted Actions & Capabilities |
 |---|---|
-| **Admin** | Unrestricted access: User administration, system settings, product catalog, orders, inventory audits, pricing, promotions, and full executive analytics. |
-| **Manager** | Strategic operations: Access Dashboards, Revenue/Product/Customer Analytics, Revenue Forecasts, and AI Insights. Can execute AI recommendations, adjust prices, and launch promotions. |
-| **Staff** | Sales & checkout: Register new customers, create orders with auto-applied promotions, update orders to Completed. **Restricted:** Cannot view confidential analytics, cannot edit product unit prices, and cannot cancel or refund orders (enforced by backend 403 Forbidden). |
+| **Admin** | Full workspace ownership: user & role management, audit logs, workspace settings, imports, pricing, orders, inventory, promotions, and executive analytics. |
+| **Director** | Executive oversight: dashboards, revenue/product/customer analytics, forecasts, AI insights, Copilot, and activity logs. |
+| **Manager** | Operational leadership: analytics, forecasts, AI recommendations execution, price adjustments, inventory updates, order imports, and promotions. |
+| **Staff** | Sales & checkout: customer registration, order creation, completing orders. Restricted from confidential analytics, unit price tampering, and refunds (`403 Forbidden`). |
+| **Customer Service** | Support & retention: customer profiles, RFM segments, order lookup, and customer-facing support workflows. |
+
+---
+
+## Authentication & Gmail OAuth 2.0
+
+SRMS supports 3 seamless ways to get started on `/login`:
+1. **Continue / Sign up with Google (Gmail):**
+   * `GET /api/auth/google/config` returns `{ enabled, client_id }` so the login page automatically renders the official Google Identity Services button when configured.
+   * `POST /api/auth/google` verifies the Google ID Token directly against `https://oauth2.googleapis.com/tokeninfo`, strictly validating `aud == GOOGLE_CLIENT_ID` and `email_verified == true`.
+   * First-time Gmail users automatically receive an isolated SaaS **Workspace** + **Admin** owner account (with optional starter Shopee sample data). Returning users sign directly into their existing workspace.
+2. **Email & Password Registration (`POST /api/register` & `POST /api/login`):** Create a custom store workspace directly from the **Create Store (Free)** tab.
+3. **1-Click Demo Sandbox (`POST /api/demo-login`):** Instantly test any of the 5 RBAC roles without typing credentials.
+
+### Enabling Gmail Sign-In (Free, 3 Steps)
+1. Open **Google Cloud Console** → **APIs & Services** → **Credentials** → **Create Credentials** → **OAuth client ID** → **Web application**.
+2. Add **Authorized JavaScript origins**:
+   * Local: `http://localhost:5173`
+   * Production: your Vercel URL (e.g., `https://your-app.vercel.app`)
+3. Set `GOOGLE_CLIENT_ID=<your-client-id>.apps.googleusercontent.com` in `fastapi_backend/.env` (local) or Render **Environment Variables** (production). **Never commit real keys to Git.**
+
+---
+
+## Security Hardening
+
+* **Rate Limiting Middleware:** Sliding-window per-IP rate limiting across `auth` (`20 req/min`, including `/api/login`, `/api/register`, `/api/auth/google`), `ai` (`30 req/min`), and `api` (`180 req/min`) buckets.
+* **OWASP Security Headers:** `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy`, and `Strict-Transport-Security` (in production).
+* **Production Guardrails:** Interactive Swagger/ReDoc docs are automatically disabled when `ENVIRONMENT=production`; unhandled exceptions return sanitized `500` responses without leaking stack traces; `SECRET_KEY` is enforced in production.
+* **Zero-Secret Repository:** All sensitive keys (`SECRET_KEY`, `DATABASE_URL`, `GOOGLE_CLIENT_ID`, `GEMINI_API_KEY`) are managed strictly via environment variables (`.env` is gitignored; `render.yaml` uses `sync: false`).
 
 ---
 
 ## Installation & Getting Started
 
 ### Prerequisites
-- **Python** >= 3.11 (`fastapi`, `sqlalchemy`, `pandas`, `numpy`, `uvicorn`)
+- **Python** >= 3.11
 - **Node.js** >= 18 and **npm**
-- **MySQL** >= 8.0
+- **MySQL** >= 8.0 (or TiDB Cloud)
 
 ### 1. Quick Start (One-Click on Windows)
 ```bash
 start.bat
 ```
 
-### 2. Manual Setup (FastAPI Backend)
-
+### 2. Backend Setup (FastAPI)
 ```bash
 cd fastapi_backend
 python -m venv .venv
 .\.venv\Scripts\activate
 pip install -r requirements.txt
 
-# Optional: Reset & seed realistic 1-year operational dataset
+# Copy environment template and configure your local DB / optional keys
+copy .env.example .env
+
+# Optional: Seed realistic 1-year operational demo dataset
 python seed.py
 
-# Start API server with interactive Swagger UI at /docs
+# Start API server (Swagger Docs at http://127.0.0.1:8000/docs in development)
 uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 ```
-*Backend server listens at `http://127.0.0.1:8000` (Swagger Docs: `http://127.0.0.1:8000/docs`).*
 
-### 2. Frontend Setup (React + Vite)
-
+### 3. Frontend Setup (React + Vite)
 ```bash
 cd project
 npm install
 npm run dev
 ```
-*Frontend application will start listening at `http://localhost:5173`.*
+*Frontend runs at `http://localhost:5173`.*
 
-### 3. Default Seeded Credentials
+### 4. Automated Verification Tests
+```bash
+cd fastapi_backend
+.\.venv\Scripts\python.exe test_google_auth.py
+.\.venv\Scripts\python.exe test_security.py
+```
 
+### 5. Default Seeded Demo Accounts
 | Role | Email | Password |
 |---|---|---|
 | **Admin** | `admin@srms.com` | `password` |
+| **Director** | `director@srms.com` | `password` |
 | **Manager** | `manager@srms.com` | `password` |
 | **Staff** | `staff1@srms.com` | `password` |
+| **Customer Service** | `cs@srms.com` | `password` |
+
+---
+
+## Zero-Secret Cloud Deployment
+
+* **Database:** Create a free **TiDB Cloud Serverless** MySQL-compatible cluster and copy the TLS `DATABASE_URL`.
+* **Backend (Render):** Connect this repository using [render.yaml](render.yaml). Configure `DATABASE_URL`, `ALLOWED_ORIGINS`, and optional `GOOGLE_CLIENT_ID` / `GEMINI_API_KEY` directly in the Render Dashboard (`SECRET_KEY` is auto-generated).
+* **Frontend (Vercel):** Deploy the `project/` root directory using [vercel.json](vercel.json) and set `VITE_API_URL` to your Render backend URL.
 
 ---
 
@@ -168,22 +208,28 @@ npm run dev
 
 ```
 SRMS/
-├── backend/                         # Laravel REST API
+├── fastapi_backend/                 # FastAPI Backend (Python 3.11+)
 │   ├── app/
-│   │   ├── Http/Controllers/        # Controllers (Order, Product, Inventory, Forecast, Analytics, etc.)
-│   │   └── Models/                  # Eloquent models
-│   ├── database/
-│   │   ├── migrations/              # Database schema migrations
-│   │   └── seeders/                 # Realistic historical e-commerce seeders
-│   └── routes/
-│       └── api.php                  # Protected REST API endpoints
-├── project/                         # React SPA (Vite + TypeScript)
+│   │   ├── routers/                 # Modular REST routers (auth, orders, imports, analytics, ai_copilot, etc.)
+│   │   ├── config.py                # Environment-driven settings (zero hardcoded secrets)
+│   │   ├── database.py              # SQLAlchemy engine, idempotent schema migrations & RBAC role seeding
+│   │   ├── models.py                # Multi-tenant ORM models (Workspace, User, Order, Product, RFM, etc.)
+│   │   ├── security.py              # JWT/bcrypt, RBAC dependencies, RateLimit & SecurityHeaders middleware
+│   │   └── main.py                  # FastAPI application entrypoint
+│   ├── .env.example                 # Safe environment variable template
+│   ├── seed.py                      # Realistic e-commerce demo seeder
+│   ├── test_google_auth.py          # Automated Google OAuth API tests (mocked offline)
+│   └── test_security.py             # Automated OWASP security & rate-limit tests
+├── project/                         # React SPA (Vite + TypeScript + Tailwind)
 │   ├── src/
-│   │   ├── components/              # UI design system (Cards, Charts, Modals, Badges, Layout)
-│   │   ├── pages/                   # Application views (Dashboard, Forecast, Analytics, Orders, etc.)
-│   │   ├── services/                # Axios API client & token interceptors
-│   │   └── types/                   # TypeScript interfaces & domain types
-└── schema.sql                       # Complete MySQL schema reference
+│   │   ├── components/              # Design system, Layout, AI Copilot widget, Charts, Modals
+│   │   ├── pages/                   # LoginPage (with Gmail OAuth), Dashboard, Orders, Import, Analytics, etc.
+│   │   ├── services/                # Axios client & auth interceptors
+│   │   └── types/                   # TypeScript domain interfaces
+│   └── vercel.json                  # Vercel SPA rewrite configuration
+├── render.yaml                      # Zero-secret Render Blueprint
+├── start.bat                        # Windows one-click dev launcher
+└── schema.sql                       # Base MySQL schema reference
 ```
 
 ---
@@ -191,20 +237,11 @@ SRMS/
 ## Core Business Rules
 
 - **BR01 — Revenue Recognition:** Only orders marked as `Completed` are recognized in financial revenue and profit metrics.
-- **BR02 — Atomicity & Stock Deduction:** When an order transitions to `Completed`, product inventory is decremented atomically within a database transaction, and an `inventory_transactions` audit record is created.
-- **BR03 — Order Refund Lifecycle:** Refunding an order atomically restores warehouse quantities, reverses customer lifetime spending, and adjusts daily financial totals.
-- **BR04 — Margin Formulation:** `Gross Profit = Selling Price - Cost Price - Discount Amount`. `Profit Margin = (Profit / Selling Price) × 100%`, evaluated against current selling prices.
-- **BR05 — Price Floor Enforcement:** Selling prices cannot be set below unit cost (`current_price >= cost_price`), enforced both during manual management edits and automated recommendation execution.
-- **BR06 — Single Source of Truth for Segments:** Customer classifications and VIP status are derived directly from the `customer_segments` RFM scoring table, eliminating redundant or conflicting business rules.
-- **BR07 — Defensive Growth Calculation:** Trend and growth percentage calculations verify that baseline figures strictly exceed zero (`previous > 0`), returning `null` (displayed as `N/A`) when historical data is insufficient to prevent zero-division and `NaN` errors.
-
----
-
-## How SRMS Differs from Traditional BI Tools
-
-Standard Business Intelligence platforms (e.g., Power BI, Tableau, Metabase) excel at aggregating historical data and rendering visualizations, but they remain **passive reporting layers**:
-1. **Passive vs. Proactive:** BI tools require analysts to manually spot anomalies. SRMS actively evaluates operational rules and pushes prioritized, contextual recommendations directly to decision-makers.
-2. **Disconnected vs. Closed-Loop:** When an issue is identified in a typical BI tool, the manager must navigate to a separate ERP or eCommerce backoffice to take action. Because SRMS manages the transactional database, a recommendation (such as liquidating dead stock or adjusting a price) can be executed with a single click and tracked over time.
+- **BR02 — True Net Profit Waterfall:** `Net Profit = Final Amount - COGS - Platform Fee - Seller Shipping Fee - Affiliate Fee`.
+- **BR03 — Atomicity & Stock Deduction:** Order completion and refunds execute inside atomic database transactions with `inventory_transactions` audit records.
+- **BR04 — Price Floor Enforcement:** Selling prices cannot drop below unit cost (`current_price >= cost_price`), enforced on both manual edits and AI recommendation execution.
+- **BR05 — Multi-Tenant Isolation:** Every business record is strictly scoped by `workspace_id` derived from the authenticated JWT.
+- **BR06 — Defensive Growth Calculation:** Trend calculations guard against zero-division (`previous > 0`), returning `null` (`N/A`) when historical baseline data is absent.
 
 ---
 
@@ -221,4 +258,4 @@ Standard Business Intelligence platforms (e.g., Power BI, Tableau, Metabase) exc
 ## Author
 
 **Nguyen Nhu Trung**  
-*Developed as a comprehensive Web Engineering Capstone Project and professional portfolio demonstrating full-stack engineering, business domain modeling, database design, and business intelligence analysis.*
+*Full-stack SaaS & Revenue Intelligence platform built with FastAPI, React/TypeScript, and MySQL.*

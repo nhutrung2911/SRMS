@@ -1,7 +1,32 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { TrendingUp, BarChart3, Sparkles, Shield, ArrowRight, Store, Play } from 'lucide-react';
 import api from '@/services/api';
+
+declare global {
+  interface Window {
+    google?: {
+      accounts?: {
+        id?: {
+          initialize: (config: {
+            client_id: string;
+            callback: (response: { credential?: string }) => void;
+          }) => void;
+          renderButton: (
+            parent: HTMLElement,
+            options: {
+              theme?: 'outline' | 'filled_blue' | 'filled_black';
+              size?: 'large' | 'medium' | 'small';
+              shape?: 'rectangular' | 'pill' | 'circle' | 'square';
+              text?: 'signin_with' | 'signup_with' | 'continue_with' | 'signin';
+              width?: number;
+            }
+          ) => void;
+        };
+      };
+    };
+  }
+}
 
 const DEMO_ROLES = [
   { id: 'admin', label: 'Admin' },
@@ -19,8 +44,106 @@ export function LoginPage({ onSuccess }: { onSuccess: () => void }) {
   const [fullName, setFullName] = useState('');
   const [seedSample, setSeedSample] = useState(true);
   const [loading, setLoading] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
+  const [googleConfig, setGoogleConfig] = useState<{ enabled: boolean; client_id: string }>({
+    enabled: false,
+    client_id: '',
+  });
+  const [googleScriptReady, setGoogleScriptReady] = useState(false);
   const [demoLoading, setDemoLoading] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
+  const [infoMsg, setInfoMsg] = useState('');
+
+  const googleBtnRef = useRef<HTMLDivElement | null>(null);
+  const modeRef = useRef(mode);
+  const storeNameRef = useRef(storeName);
+  const seedSampleRef = useRef(seedSample);
+
+  useEffect(() => {
+    modeRef.current = mode;
+    storeNameRef.current = storeName;
+    seedSampleRef.current = seedSample;
+  }, [mode, storeName, seedSample]);
+
+  useEffect(() => {
+    let active = true;
+    api
+      .get('/auth/google/config')
+      .then((res) => {
+        if (!active) return;
+        const enabled = Boolean(res.data?.enabled && res.data?.client_id);
+        setGoogleConfig({ enabled, client_id: res.data?.client_id || '' });
+        if (!enabled) return;
+
+        if (window.google?.accounts?.id) {
+          setGoogleScriptReady(true);
+          return;
+        }
+        const existing = document.getElementById('google-gsi-script') as HTMLScriptElement | null;
+        if (existing) {
+          existing.addEventListener('load', () => active && setGoogleScriptReady(true));
+          return;
+        }
+        const script = document.createElement('script');
+        script.id = 'google-gsi-script';
+        script.src = 'https://accounts.google.com/gsi/client';
+        script.async = true;
+        script.defer = true;
+        script.onload = () => {
+          if (active) setGoogleScriptReady(true);
+        };
+        document.head.appendChild(script);
+      })
+      .catch(() => {
+        // Silently degrade if Google config endpoint is unavailable
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!googleConfig.enabled || !googleConfig.client_id || !googleScriptReady || !googleBtnRef.current) {
+      return;
+    }
+    const gId = window.google?.accounts?.id;
+    if (!gId) return;
+
+    gId.initialize({
+      client_id: googleConfig.client_id,
+      callback: async (response: { credential?: string }) => {
+        if (!response?.credential) {
+          setErrorMsg('Không nhận được mã xác thực từ Google.');
+          return;
+        }
+        setErrorMsg('');
+        setInfoMsg('');
+        setGoogleLoading(true);
+        try {
+          const res = await api.post('/auth/google', {
+            credential: response.credential,
+            store_name: modeRef.current === 'register' ? storeNameRef.current.trim() || undefined : undefined,
+            seed_sample_data: seedSampleRef.current,
+          });
+          saveSessionAndProceed(res.data);
+        } catch (err: any) {
+          setErrorMsg(err.response?.data?.detail || 'Không thể đăng nhập bằng Google.');
+        } finally {
+          setGoogleLoading(false);
+        }
+      },
+    });
+
+    googleBtnRef.current.innerHTML = '';
+    const containerWidth = Math.min(400, Math.max(240, googleBtnRef.current.offsetWidth || 380));
+    gId.renderButton(googleBtnRef.current, {
+      theme: 'outline',
+      size: 'large',
+      shape: 'rectangular',
+      text: mode === 'register' ? 'signup_with' : 'continue_with',
+      width: containerWidth,
+    });
+  }, [googleConfig, googleScriptReady, mode]);
 
   const inputClass =
     'w-full h-10 px-3.5 rounded-lg border border-ink-200 bg-white text-sm text-ink-800 focus:outline-none focus:border-brand-500 transition-colors';
@@ -185,6 +308,12 @@ export function LoginPage({ onSuccess }: { onSuccess: () => void }) {
             </div>
           )}
 
+          {infoMsg && (
+            <div className="mb-4 p-3 rounded-lg bg-brand-50 border border-brand-200 text-xs text-brand-700 font-medium">
+              {infoMsg}
+            </div>
+          )}
+
           {mode === 'login' ? (
             <>
               <h2 className="text-xl font-bold text-ink-900 mb-1">Welcome back</h2>
@@ -297,6 +426,59 @@ export function LoginPage({ onSuccess }: { onSuccess: () => void }) {
               </form>
             </>
           )}
+
+          {/* Google Sign-In / Sign-Up */}
+          <div className="mt-5">
+            <div className="relative flex items-center justify-center my-4">
+              <div className="border-t border-ink-200 w-full" />
+              <span className="bg-canvas px-3 text-[11px] font-medium text-ink-400 whitespace-nowrap">
+                or continue with Gmail
+              </span>
+              <div className="border-t border-ink-200 w-full" />
+            </div>
+
+            {googleConfig.enabled ? (
+              <div className="w-full flex flex-col items-center">
+                <div
+                  ref={googleBtnRef}
+                  className={`w-full flex justify-center min-h-[42px] ${googleLoading ? 'opacity-60 pointer-events-none' : ''}`}
+                />
+                {googleLoading && (
+                  <span className="mt-1.5 text-xs text-ink-500">Đang xác thực tài khoản Gmail...</span>
+                )}
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() =>
+                  setInfoMsg(
+                    'Đăng nhập Gmail cần cấu hình biến môi trường GOOGLE_CLIENT_ID trên backend (.env hoặc Render). Không lưu key vào Git.'
+                  )
+                }
+                className="w-full h-10 px-4 rounded-lg border border-ink-200 bg-white hover:bg-ink-50 text-sm font-medium text-ink-700 flex items-center justify-center gap-2.5 transition-colors"
+              >
+                <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
+                  <path
+                    fill="#4285F4"
+                    d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.3h6.45a5.52 5.52 0 0 1-2.39 3.62v3h3.87c2.26-2.08 3.56-5.15 3.56-8.65z"
+                  />
+                  <path
+                    fill="#34A853"
+                    d="M12 24c3.24 0 5.95-1.07 7.93-2.91l-3.87-3c-1.07.72-2.45 1.15-4.06 1.15-3.12 0-5.77-2.11-6.72-4.95H1.28v3.1A12 12 0 0 0 12 24z"
+                  />
+                  <path
+                    fill="#FBBC05"
+                    d="M5.28 14.29A7.2 7.2 0 0 1 4.9 12c0-.79.14-1.56.38-2.29V6.61H1.28A12 12 0 0 0 0 12c0 1.94.46 3.77 1.28 5.39l4-3.1z"
+                  />
+                  <path
+                    fill="#EA4335"
+                    d="M12 4.76c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.28 6.61l4 3.1C6.23 6.87 8.88 4.76 12 4.76z"
+                  />
+                </svg>
+                {mode === 'register' ? 'Sign up with Google (Gmail)' : 'Continue with Google (Gmail)'}
+              </button>
+            )}
+          </div>
 
           {/* 1-Click Demo Sandbox */}
           <div className="mt-6 pt-5 border-t border-ink-200">

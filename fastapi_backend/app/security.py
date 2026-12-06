@@ -20,7 +20,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 
     def _get_rule(self, path: str) -> tuple[str, int, int]:
         # Returns (bucket_group, max_requests, window_seconds)
-        if path in ("/api/login", "/api/register", "/api/demo-login"):
+        if path in ("/api/login", "/api/register", "/api/demo-login", "/api/auth/google"):
             return ("auth", 20, 60)
         if path.startswith("/api/copilot") or path.startswith("/api/imports"):
             return ("heavy", 30, 60)
