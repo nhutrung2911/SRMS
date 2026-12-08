@@ -24,7 +24,7 @@ export function ForecastChart({ data, height = 360 }: ForecastChartProps) {
     return { maxVal: max, minVal: min, xPositions: xPs, scaleX: sc };
   }, [data, innerW, innerH]);
 
-  const yTicks = 5;
+  const yTicks = 4;
   const tickValues = Array.from({ length: yTicks + 1 }, (_, i) => minVal + ((maxVal - minVal) / yTicks) * i);
 
   const handleMouseMove = (e: React.MouseEvent<SVGSVGElement>) => {
@@ -42,7 +42,6 @@ export function ForecastChart({ data, height = 360 }: ForecastChartProps) {
     setHoverIdx(closest);
   };
 
-  // Build actual line path (first 20 points)
   const actualData = data.filter((d) => d.actual !== null);
   const actualPath = actualData
     .map((d, i) => {
@@ -51,7 +50,6 @@ export function ForecastChart({ data, height = 360 }: ForecastChartProps) {
     })
     .join(' ');
 
-  // Build forecast line path (last actual + forecast points)
   const forecastData = data.filter((d) => d.forecast !== null);
   const lastActual = actualData[actualData.length - 1];
   const lastActualIdx = data.indexOf(lastActual);
@@ -65,7 +63,6 @@ export function ForecastChart({ data, height = 360 }: ForecastChartProps) {
       })
       .join(' ');
 
-  // Confidence band
   const upperPath = forecastData
     .map((d, i) => {
       const dataIdx = data.indexOf(d);
@@ -82,13 +79,11 @@ export function ForecastChart({ data, height = 360 }: ForecastChartProps) {
     .join(' ');
   const bandPath = `${upperPath} ${lowerPath} Z`;
 
-  // Divider line between actual and forecast
   const dividerX = xPositions[lastActualIdx];
-
-  const labelInterval = Math.max(1, Math.ceil(data.length / 12));
+  const labelInterval = Math.max(1, Math.ceil(data.length / 10));
 
   return (
-    <div className="relative w-full" style={{ height }}>
+    <div className="relative w-full tabular-nums" style={{ height }}>
       <svg
         width="100%"
         height="100%"
@@ -99,126 +94,150 @@ export function ForecastChart({ data, height = 360 }: ForecastChartProps) {
       >
         <defs>
           <linearGradient id="forecast-band" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#1E66F3" stopOpacity="0.12" />
-            <stop offset="100%" stopColor="#1E66F3" stopOpacity="0.04" />
+            <stop offset="0%" stopColor="#635BFF" stopOpacity="0.12" />
+            <stop offset="100%" stopColor="#635BFF" stopOpacity="0.03" />
           </linearGradient>
         </defs>
 
-        {/* Grid lines */}
         {tickValues.map((tv, i) => {
           const y = scaleX(tv);
           return (
             <g key={i}>
-              <line x1={padding.left} y1={y} x2={width - padding.right} y2={y} stroke="#E2E8F0" strokeWidth={1} strokeDasharray="3 3" />
-              <text x={padding.left - 8} y={y + 4} textAnchor="end" fontSize="11" fill="#94A3B8" fontFamily="Inter">
+              <line x1={padding.left} y1={y} x2={width - padding.right} y2={y} stroke="#E4E4E7" strokeWidth={1} />
+              <text x={padding.left - 10} y={y + 4} textAnchor="end" fontSize="11" fill="#71717A" fontFamily="Inter, sans-serif">
                 {formatCurrency(tv)}
               </text>
             </g>
           );
         })}
 
-        {/* Forecast region background */}
-        <rect
-          x={dividerX}
-          y={padding.top}
-          width={width - padding.right - dividerX}
-          height={innerH}
-          fill="#F8FAFC"
-        />
+        <rect x={dividerX} y={padding.top} width={width - padding.right - dividerX} height={innerH} fill="#FAFAFA" />
 
-        {/* Divider line */}
         <line
           x1={dividerX}
           y1={padding.top}
           x2={dividerX}
           y2={padding.top + innerH}
-          stroke="#CBD5E1"
+          stroke="#D4D4D8"
           strokeWidth={1}
-          strokeDasharray="5 3"
+          strokeDasharray="4 3"
         />
-        <text x={dividerX + 8} y={padding.top + 14} fontSize="11" fill="#94A3B8" fontFamily="Inter" fontWeight="500">
-          Forecast →
+        <text x={dividerX + 8} y={padding.top + 14} fontSize="11" fill="#71717A" fontFamily="Inter, sans-serif" fontWeight="500">
+          Projection →
         </text>
 
-        {/* Confidence band */}
         <path d={bandPath} fill="url(#forecast-band)" />
+        <path d={actualPath} fill="none" stroke="#18181B" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
+        <path
+          d={forecastPath}
+          fill="none"
+          stroke="#635BFF"
+          strokeWidth={2}
+          strokeDasharray="5 4"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
 
-        {/* Actual line */}
-        <path d={actualPath} fill="none" stroke="#1E66F3" strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round" />
-
-        {/* Forecast line (dashed) */}
-        <path d={forecastPath} fill="none" stroke="#1E66F3" strokeWidth={2.5} strokeDasharray="6 4" strokeLinecap="round" strokeLinejoin="round" opacity={0.7} />
-
-        {/* X labels */}
         {data.map((d, i) => {
           if (i % labelInterval !== 0 && i !== data.length - 1) return null;
           return (
-            <text key={i} x={xPositions[i]} y={height - padding.bottom + 20} textAnchor="middle" fontSize="11" fill="#94A3B8" fontFamily="Inter">
+            <text
+              key={i}
+              x={xPositions[i]}
+              y={height - padding.bottom + 20}
+              textAnchor="middle"
+              fontSize="11"
+              fill="#71717A"
+              fontFamily="Inter, sans-serif"
+            >
               {d.label}
             </text>
           );
         })}
 
-        {/* Hover indicator */}
         {hoverIdx !== null && (
           <g>
-            <line x1={xPositions[hoverIdx]} y1={padding.top} x2={xPositions[hoverIdx]} y2={padding.top + innerH} stroke="#CBD5E1" strokeWidth={1} strokeDasharray="4 2" />
+            <line
+              x1={xPositions[hoverIdx]}
+              y1={padding.top}
+              x2={xPositions[hoverIdx]}
+              y2={padding.top + innerH}
+              stroke="#A1A1AA"
+              strokeWidth={1}
+              strokeDasharray="3 3"
+            />
             {data[hoverIdx].actual !== null && (
-              <circle cx={xPositions[hoverIdx]} cy={scaleX(data[hoverIdx].actual!)} r={5} fill="white" stroke="#1E66F3" strokeWidth={2.5} />
+              <circle
+                cx={xPositions[hoverIdx]}
+                cy={scaleX(data[hoverIdx].actual!)}
+                r={4}
+                fill="white"
+                stroke="#18181B"
+                strokeWidth={2}
+              />
             )}
             {data[hoverIdx].forecast !== null && (
-              <circle cx={xPositions[hoverIdx]} cy={scaleX(data[hoverIdx].forecast!)} r={5} fill="white" stroke="#1E66F3" strokeWidth={2.5} />
+              <circle
+                cx={xPositions[hoverIdx]}
+                cy={scaleX(data[hoverIdx].forecast!)}
+                r={4}
+                fill="white"
+                stroke="#635BFF"
+                strokeWidth={2}
+              />
             )}
           </g>
         )}
       </svg>
 
-      {/* Tooltip */}
       {hoverIdx !== null && (
         <div
-          className="absolute bg-ink-900 text-white text-xs rounded-lg px-3 py-2 pointer-events-none shadow-pop z-10 whitespace-nowrap"
+          className="absolute bg-ink-950 text-white text-xs rounded-md px-3 py-2 pointer-events-none shadow-pop z-10 whitespace-nowrap border border-ink-800"
           style={{
             left: `${(xPositions[hoverIdx] / width) * 100}%`,
             top: 4,
             transform: 'translateX(-50%)',
           }}
         >
-          <div className="font-semibold text-ink-200 mb-1">{data[hoverIdx].label}</div>
+          <div className="font-medium text-ink-300 mb-1 text-[11px]">{data[hoverIdx].label}</div>
           {data[hoverIdx].actual !== null && (
-            <div className="flex items-center gap-2">
-              <span className="w-2 h-2 rounded-full bg-brand-500" />
-              <span className="text-ink-300">Actual:</span>
-              <span className="font-medium">{formatCurrency(data[hoverIdx].actual!)}</span>
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-xs bg-white" />
+                <span className="text-ink-300">Actual</span>
+              </div>
+              <span className="font-semibold">{formatCurrency(data[hoverIdx].actual!)}</span>
             </div>
           )}
           {data[hoverIdx].forecast !== null && (
             <>
-              <div className="flex items-center gap-2">
-                <span className="w-2 h-2 rounded-full bg-brand-400" />
-                <span className="text-ink-300">Forecast:</span>
-                <span className="font-medium">{formatCurrency(data[hoverIdx].forecast!)}</span>
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-xs bg-brand-400" />
+                  <span className="text-ink-300">Forecast</span>
+                </div>
+                <span className="font-semibold">{formatCurrency(data[hoverIdx].forecast!)}</span>
               </div>
-              <div className="text-ink-400 mt-1">
-                Range: {formatCurrency(data[hoverIdx].lower!)} – {formatCurrency(data[hoverIdx].upper!)}
+              <div className="text-ink-400 mt-1 text-[11px]">
+                90% CI: {formatCurrency(data[hoverIdx].lower!)} – {formatCurrency(data[hoverIdx].upper!)}
               </div>
             </>
           )}
         </div>
       )}
 
-      {/* Legend */}
       <div className="absolute top-0 right-0 flex items-center gap-4 text-xs text-ink-500">
         <div className="flex items-center gap-1.5">
-          <span className="w-4 h-0.5 bg-brand-600 rounded" />
+          <span className="w-3.5 h-0.5 bg-ink-900 rounded" />
           <span>Actual</span>
         </div>
         <div className="flex items-center gap-1.5">
-          <span className="w-4 h-0.5 border-t-2 border-dashed border-brand-600" />
-          <span>Forecast</span>
+          <span className="w-3.5 h-0.5 border-t-2 border-dashed border-brand-500" />
+          <span>Projected</span>
         </div>
         <div className="flex items-center gap-1.5">
-          <span className="w-4 h-3 bg-brand-50 rounded" />
-          <span>Confidence</span>
+          <span className="w-3.5 h-2.5 bg-brand-100 rounded-xs" />
+          <span>90% Band</span>
         </div>
       </div>
     </div>

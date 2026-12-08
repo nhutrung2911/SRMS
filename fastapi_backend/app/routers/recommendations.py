@@ -115,7 +115,7 @@ def scan_and_generate_recommendations(
         metadata={**rfm_stats, **rec_stats}
     )
     return {
-        "message": f"Quét AI hoàn tất: Sinh mới {rec_stats['generated']} đề xuất, cập nhật {rfm_stats['updated']} hồ sơ RFM.",
+        "message": f"Ledger scan complete: {rec_stats['generated']} new recommendations, {rfm_stats['updated']} RFM profiles updated.",
         **rec_stats,
         **rfm_stats,
     }

@@ -29,6 +29,7 @@ import { ProfilePage } from '@/pages/ProfilePage';
 import { ActivityLogsPage } from '@/pages/ActivityLogsPage';
 import { LoginPage } from '@/pages/LoginPage';
 import { getCurrentUser, getDefaultPageForRole, isPageAccessible, hasPermission } from '@/lib/auth';
+import { useI18n } from '@/lib/i18n';
 import { AiCopilotWidget } from '@/components/AiCopilotWidget';
 
 function resolveInitialRoute(): RouteState {
@@ -53,13 +54,18 @@ function resolveInitialRoute(): RouteState {
 }
 
 function App() {
+  const { prefs, t } = useI18n();
   const [route, setRoute] = useState<RouteState>(resolveInitialRoute);
   const page = route.page;
   const params = route.params;
 
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(() => prefs.compactSidebar);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [toasts, setToasts] = useState<Toast[]>([]);
+
+  useEffect(() => {
+    setCollapsed(prefs.compactSidebar);
+  }, [prefs.compactSidebar]);
 
   const navigate = useCallback((newPage: PageId, newParams: Record<string, string> = {}, replace: boolean = false) => {
     if (newPage === 'login') {
@@ -157,46 +163,46 @@ function App() {
   const getBreadcrumbs = (): BreadcrumbItem[] => {
     switch (page) {
       case 'dashboard':
-        return [{ label: 'Overview' }, { label: 'Dashboard' }];
+        return [{ label: t('nav.dashboard') }];
       case 'revenue-analytics':
-        return [{ label: 'Revenue' }, { label: 'Revenue Analytics' }];
+        return [{ label: t('nav.group.analytics') }, { label: t('nav.revenue') }];
       case 'forecast':
-        return [{ label: 'Revenue' }, { label: 'Forecast' }];
+        return [{ label: t('nav.group.analytics') }, { label: t('nav.forecast') }];
       case 'products-analytics':
-        return [{ label: 'Commerce' }, { label: 'Product Analytics' }];
+        return [{ label: t('nav.group.commerce') }, { label: t('nav.productsAnalytics') }];
       case 'product-detail':
-        return [{ label: 'Commerce', page: 'products-analytics' }, { label: 'Product Analytics', page: 'products-analytics' }, { label: params.productId ?? 'Product' }];
+        return [{ label: t('nav.group.commerce'), page: 'products-analytics' }, { label: t('nav.productsAnalytics'), page: 'products-analytics' }, { label: params.productId ?? 'SKU' }];
       case 'orders':
-        return [{ label: 'Commerce' }, { label: 'Orders' }];
+        return [{ label: t('nav.group.commerce') }, { label: t('nav.orders') }];
       case 'order-detail':
-        return [{ label: 'Commerce', page: 'orders' }, { label: 'Orders', page: 'orders' }, { label: params.orderId ?? 'Order' }];
+        return [{ label: t('nav.group.commerce'), page: 'orders' }, { label: t('nav.orders'), page: 'orders' }, { label: params.orderId ?? 'Order' }];
       case 'customers-analytics':
-        return [{ label: 'Commerce' }, { label: 'Customer Analytics' }];
+        return [{ label: t('nav.group.commerce') }, { label: t('nav.customers') }];
       case 'customer-detail':
-        return [{ label: 'Commerce', page: 'customers-analytics' }, { label: 'Customer Analytics', page: 'customers-analytics' }, { label: params.customerId ?? 'Customer' }];
+        return [{ label: t('nav.group.commerce'), page: 'customers-analytics' }, { label: t('nav.customers'), page: 'customers-analytics' }, { label: params.customerId ?? 'Customer' }];
       case 'inventory':
-        return [{ label: 'Operations' }, { label: 'Inventory' }];
+        return [{ label: t('nav.group.operations') }, { label: t('nav.inventory') }];
 
       case 'promotions':
-        return [{ label: 'Operations' }, { label: 'Promotions' }];
+        return [{ label: t('nav.group.operations') }, { label: t('nav.promotions') }];
       case 'promotion-detail':
-        return [{ label: 'Operations', page: 'promotions' }, { label: 'Promotions', page: 'promotions' }, { label: params.promotionId ?? 'Promotion' }];
+        return [{ label: t('nav.group.operations'), page: 'promotions' }, { label: t('nav.promotions'), page: 'promotions' }, { label: params.promotionId ?? 'Campaign' }];
       case 'ai-recommendations':
-        return [{ label: 'Intelligence' }, { label: 'Recommendations' }];
+        return [{ label: t('nav.group.optimization') }, { label: t('nav.recommendations') }];
       case 'ai-insight-detail':
-        return [{ label: 'Intelligence' }, { label: 'AI Insights' }];
+        return [{ label: t('nav.group.optimization') }, { label: t('nav.insights') }];
       case 'products':
-        return [{ label: 'Commerce' }, { label: 'Products' }];
+        return [{ label: t('nav.group.commerce') }, { label: t('nav.products') }];
       case 'product-edit':
-        return [{ label: 'Commerce', page: 'products' }, { label: 'Products', page: 'products' }, { label: params.productId ? 'Edit Product' : 'Add Product' }];
+        return [{ label: t('nav.group.commerce'), page: 'products' }, { label: t('nav.products'), page: 'products' }, { label: params.productId ? 'Edit SKU' : 'New SKU' }];
       case 'users':
-        return [{ label: 'System' }, { label: 'Users' }];
+        return [{ label: t('nav.group.workspace') }, { label: t('nav.users') }];
       case 'settings':
-        return [{ label: 'System' }, { label: 'Settings' }];
+        return [{ label: t('nav.group.workspace') }, { label: t('nav.settings') }];
       case 'profile':
-        return [{ label: 'Account' }, { label: 'My Profile' }];
+        return [{ label: t('nav.group.workspace') }, { label: t('nav.settings') }];
       case 'activity-logs':
-        return [{ label: 'System' }, { label: 'Activity Log' }];
+        return [{ label: t('nav.group.workspace') }, { label: t('nav.activityLogs') }];
       default:
         return [{ label: 'SRMS' }];
     }

@@ -26,29 +26,29 @@ def _sync_live_notifications(db: Session):
     ).order_by(Product.stock_quantity.asc()).limit(2).all()
 
     for lp in low_prods:
-        title = f"Cảnh báo tồn kho thấp: {lp.name} ({lp.stock_quantity} sp)"
+        title = f"Low stock alert: {lp.name} ({lp.stock_quantity} units)"
         if title not in existing_titles:
             db.add(Notification(
                 type="inventory",
                 severity="warning" if lp.stock_quantity > 0 else "danger",
                 title=title,
-                message=f"Mã {lp.sku} chạm ngưỡng đặt hàng lại ({lp.reorder_level} sp).",
+                message=f"SKU {lp.sku} reached reorder threshold ({lp.reorder_level} units).",
                 target_page="inventory",
                 target_id=str(lp.id),
                 created_at=now,
             ))
             existing_titles.add(title)
 
-    # 2. Pending AI Recommendations
+    # 2. Pending Recommendations
     pending_recs = db.query(func.count(Recommendation.id)).filter(Recommendation.status == "Pending").scalar() or 0
     if pending_recs > 0:
-        rec_title = f"Có {pending_recs} đề xuất AI đang chờ duyệt"
+        rec_title = f"{pending_recs} operational recommendations awaiting review"
         if rec_title not in existing_titles:
             db.add(Notification(
                 type="recommendation",
                 severity="info",
                 title=rec_title,
-                message="Xem xét các đề xuất tối ưu giá, tồn kho và giữ chân khách VIP.",
+                message="Review pricing, restock, and VIP retention actions.",
                 target_page="ai-recommendations",
                 created_at=now,
             ))
@@ -60,13 +60,13 @@ def _sync_live_notifications(db: Session):
         CustomerSegment.is_vip == True,
     ).scalar() or 0
     if at_risk_vips > 0:
-        vip_title = f"Cảnh báo: {at_risk_vips} khách VIP rơi vào nhóm At-Risk"
+        vip_title = f"Churn risk: {at_risk_vips} VIP customer(s) in At-Risk cohort"
         if vip_title not in existing_titles:
             db.add(Notification(
                 type="customer",
                 severity="danger",
                 title=vip_title,
-                message="Khách hàng chi tiêu lớn có nguy cơ rời bỏ cửa hàng.",
+                message="High-LTV customers show declining purchase recency.",
                 target_page="customers-analytics",
                 created_at=now,
             ))
@@ -162,7 +162,7 @@ def global_search(
                 "category": "Product",
                 "id": str(p.id),
                 "title": p.name,
-                "subtitle": f"{p.sku} · Tồn: {p.stock_quantity} · {int(float(p.current_price)):,}₫".replace(",", "."),
+                "subtitle": f"{p.sku} · Stock: {p.stock_quantity} · ₫{int(float(p.current_price)):,}",
                 "page": "product-detail" if can_detail else "products",
                 "paramKey": "productId" if can_detail else None,
             })
@@ -181,7 +181,7 @@ def global_search(
                 "category": "Order",
                 "id": str(o.id),
                 "title": f"Order #{o.id} — {c_name}",
-                "subtitle": f"{o.status} · {int(float(o.final_amount)):,}₫".replace(",", "."),
+                "subtitle": f"{o.status} · ₫{int(float(o.final_amount)):,}",
                 "page": "orders",
                 "paramKey": "orderId",
             })
@@ -200,7 +200,7 @@ def global_search(
                 "category": "Customer",
                 "id": str(c.id),
                 "title": c.name,
-                "subtitle": f"{c.phone or c.email or 'No contact'} · {c.total_orders or 0} đơn",
+                "subtitle": f"{c.phone or c.email or 'No contact'} · {c.total_orders or 0} orders",
                 "page": "customer-detail",
                 "paramKey": "customerId",
             })

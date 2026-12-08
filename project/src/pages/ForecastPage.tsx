@@ -108,7 +108,7 @@ export function ForecastPage({ addToast }: PageProps & { addToast?: (t: any) => 
                 {summary.trend > 0 ? `+${summary.trend}%` : `${summary.trend}%`}
               </span>
             ) : (
-              <span className="text-ink-400" title="Không đủ dữ liệu so sánh">N/A</span>
+              <span className="text-ink-400" title="Insufficient prior period data for comparison">N/A</span>
             )}
           </div>
           <TrendIndicator

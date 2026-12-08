@@ -10,8 +10,8 @@ interface DonutChartProps {
 
 export function DonutChart({
   data,
-  size = 200,
-  thickness = 32,
+  size = 190,
+  thickness = 26,
   formatValue = (v) => formatCurrency(v),
 }: DonutChartProps) {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
@@ -37,16 +37,13 @@ export function DonutChart({
   });
 
   const hovered = hoverIdx !== null ? data[hoverIdx] : null;
-  const maxPx = Math.min(size, 210);
+  const maxPx = Math.min(size, 195);
 
   return (
-    <div className="flex flex-col items-center gap-4 w-full min-w-0">
-      <div
-        className="relative flex-shrink-0 w-full aspect-square mx-auto"
-        style={{ maxWidth: maxPx }}
-      >
+    <div className="flex flex-col items-center gap-4 w-full min-w-0 tabular-nums">
+      <div className="relative flex-shrink-0 w-full aspect-square mx-auto" style={{ maxWidth: maxPx }}>
         <svg className="w-full h-full" viewBox={`0 0 ${viewBoxSize} ${viewBoxSize}`}>
-          <circle cx={cx} cy={cy} r={radius} fill="none" stroke="#F1F5F9" strokeWidth={thickness} />
+          <circle cx={cx} cy={cy} r={radius} fill="none" stroke="#F4F4F5" strokeWidth={thickness} />
           {segments.map((seg, i) => (
             <circle
               key={seg.label}
@@ -55,12 +52,12 @@ export function DonutChart({
               r={radius}
               fill="none"
               stroke={seg.color}
-              strokeWidth={hoverIdx === i ? thickness + 4 : thickness}
+              strokeWidth={hoverIdx === i ? thickness + 3 : thickness}
               strokeDasharray={seg.dashArray}
               strokeDashoffset={seg.dashOffset}
               strokeLinecap="butt"
               transform={`rotate(-90 ${cx} ${cy})`}
-              style={{ transition: 'stroke-width 0.2s', cursor: 'pointer' }}
+              style={{ transition: 'stroke-width 0.15s', cursor: 'pointer' }}
               onMouseEnter={() => setHoverIdx(i)}
               onMouseLeave={() => setHoverIdx(null)}
             />
@@ -69,35 +66,32 @@ export function DonutChart({
         <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none px-4 text-center">
           {hovered ? (
             <>
-              <span className="text-[11px] text-ink-400 truncate max-w-full">{hovered.label}</span>
-              <span className="text-base sm:text-lg font-bold text-ink-900 leading-tight">{formatValue(hovered.value)}</span>
-              <span className="text-[11px] text-ink-500">{Number(hovered.share || 0).toFixed(1)}%</span>
+              <span className="text-[11px] text-ink-500 truncate max-w-full">{hovered.label}</span>
+              <span className="text-lg font-semibold text-ink-950 leading-tight">{formatValue(hovered.value)}</span>
+              <span className="text-[11px] text-ink-400">{Number(hovered.share || 0).toFixed(1)}%</span>
             </>
           ) : (
             <>
               <span className="text-[11px] text-ink-400">Total</span>
-              <span className="text-base sm:text-lg font-bold text-ink-900 leading-tight">{formatValue(total)}</span>
+              <span className="text-lg font-semibold text-ink-950 leading-tight">{formatValue(total)}</span>
             </>
           )}
         </div>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-1 2xl:grid-cols-2 gap-x-3 gap-y-1 w-full min-w-0">
+      <div className="divide-y divide-ink-100 border-t border-ink-100 w-full min-w-0">
         {data.map((d, i) => (
           <div
             key={d.label}
-            className="flex items-center gap-2 px-2 py-1.5 rounded-md cursor-pointer transition-colors hover:bg-ink-50 min-w-0"
+            className="flex items-center gap-2.5 px-1.5 py-1.5 cursor-pointer transition-colors hover:bg-ink-50 min-w-0"
             onMouseEnter={() => setHoverIdx(i)}
             onMouseLeave={() => setHoverIdx(null)}
-            style={{ backgroundColor: hoverIdx === i ? '#F8FAFC' : undefined }}
           >
-            <span className="w-2.5 h-2.5 rounded-sm flex-shrink-0" style={{ backgroundColor: d.color }} />
-            <span className="text-xs sm:text-sm text-ink-600 flex-1 truncate min-w-0" title={d.label}>
+            <span className="w-2 h-2 rounded-xs flex-shrink-0" style={{ backgroundColor: d.color }} />
+            <span className="text-xs text-ink-700 flex-1 truncate min-w-0" title={d.label}>
               {d.label}
             </span>
-            <span className="text-xs sm:text-sm font-medium text-ink-900 flex-shrink-0 tabular-nums">
-              {Number(d.share || 0).toFixed(1)}%
-            </span>
+            <span className="text-xs font-medium text-ink-950 flex-shrink-0">{Number(d.share || 0).toFixed(1)}%</span>
           </div>
         ))}
       </div>

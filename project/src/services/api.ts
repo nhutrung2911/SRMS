@@ -11,7 +11,7 @@ const api = axios.create({
   }
 });
 
-// Thêm token vào mỗi request
+// Attach JWT bearer token to every outgoing request
 api.interceptors.request.use((config) => {
   const token = localStorage.getItem('token');
   if (token) {
@@ -20,7 +20,7 @@ api.interceptors.request.use((config) => {
   return config;
 });
 
-// Xử lý lỗi (Ví dụ: token hết hạn -> văng ra login)
+// Redirect to /login on expired or invalid session (except when already on /login)
 api.interceptors.response.use(
   (response) => response,
   (error) => {

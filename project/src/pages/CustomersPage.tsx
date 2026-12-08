@@ -84,7 +84,7 @@ export function CustomersPage({ navigate, addToast }: PageProps) {
       const errMsg = err.response?.data?.errors
         ? Object.values(err.response.data.errors).flat().join(' ')
         : (err.response?.data?.message || 'Failed to register customer.');
-      addToast?.({ type: 'danger', title: 'Registration failed', message: errMsg });
+      addToast?.({ type: 'error', title: 'Registration failed', message: errMsg });
     } finally {
       setSubmitting(false);
     }

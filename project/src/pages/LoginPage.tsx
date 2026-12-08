@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/Button';
-import { TrendingUp, BarChart3, Sparkles, Shield, ArrowRight, Store, Play } from 'lucide-react';
+import { Layers, ArrowRight, Store, ChevronDown, Check } from 'lucide-react';
 import api from '@/services/api';
+import { useI18n } from '@/lib/i18n';
+import { LanguageFlag } from '@/components/ui/LanguageFlag';
 
 declare global {
   interface Window {
@@ -20,7 +22,7 @@ declare global {
               shape?: 'rectangular' | 'pill' | 'circle' | 'square';
               text?: 'signin_with' | 'signup_with' | 'continue_with' | 'signin';
               width?: number;
-            }
+            },
           ) => void;
         };
       };
@@ -33,10 +35,12 @@ const DEMO_ROLES = [
   { id: 'director', label: 'Director' },
   { id: 'manager', label: 'Manager' },
   { id: 'staff', label: 'Staff' },
-  { id: 'customer_service', label: 'CS' },
+  { id: 'customer_service', label: 'Support' },
 ];
 
 export function LoginPage({ onSuccess }: { onSuccess: () => void }) {
+  const { lang, languages, currentLanguageMeta, setLang, tx } = useI18n();
+  const [langMenuOpen, setLangMenuOpen] = useState(false);
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [email, setEmail] = useState('admin@srms.com');
   const [password, setPassword] = useState('password');
@@ -113,7 +117,7 @@ export function LoginPage({ onSuccess }: { onSuccess: () => void }) {
       client_id: googleConfig.client_id,
       callback: async (response: { credential?: string }) => {
         if (!response?.credential) {
-          setErrorMsg('Không nhận được mã xác thực từ Google.');
+          setErrorMsg('Did not receive an authentication credential from Google.');
           return;
         }
         setErrorMsg('');
@@ -127,7 +131,7 @@ export function LoginPage({ onSuccess }: { onSuccess: () => void }) {
           });
           saveSessionAndProceed(res.data);
         } catch (err: any) {
-          setErrorMsg(err.response?.data?.detail || 'Không thể đăng nhập bằng Google.');
+          setErrorMsg(err.response?.data?.detail || 'Google authentication failed. Please try again.');
         } finally {
           setGoogleLoading(false);
         }
@@ -135,7 +139,7 @@ export function LoginPage({ onSuccess }: { onSuccess: () => void }) {
     });
 
     googleBtnRef.current.innerHTML = '';
-    const containerWidth = Math.min(400, Math.max(240, googleBtnRef.current.offsetWidth || 380));
+    const containerWidth = Math.min(380, Math.max(240, googleBtnRef.current.offsetWidth || 360));
     gId.renderButton(googleBtnRef.current, {
       theme: 'outline',
       size: 'large',
@@ -146,7 +150,7 @@ export function LoginPage({ onSuccess }: { onSuccess: () => void }) {
   }, [googleConfig, googleScriptReady, mode]);
 
   const inputClass =
-    'w-full h-10 px-3.5 rounded-lg border border-ink-200 bg-white text-sm text-ink-800 focus:outline-none focus:border-brand-500 transition-colors';
+    'w-full h-9 px-3 rounded-md border border-ink-200 bg-white text-[13px] text-ink-900 placeholder:text-ink-400 shadow-[0_1px_1px_rgba(9,9,11,0.02)] focus:outline-none focus:border-ink-500 focus:ring-2 focus:ring-ink-900/5 transition-all';
 
   const saveSessionAndProceed = (data: any) => {
     localStorage.setItem('token', data.token);
@@ -157,12 +161,13 @@ export function LoginPage({ onSuccess }: { onSuccess: () => void }) {
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
+    setInfoMsg('');
     setLoading(true);
     try {
       const res = await api.post('/login', { email, password });
       saveSessionAndProceed(res.data);
     } catch (err: any) {
-      setErrorMsg(err.response?.data?.detail || err.response?.data?.message || 'Sai tài khoản hoặc mật khẩu.');
+      setErrorMsg(err.response?.data?.detail || err.response?.data?.message || 'Invalid email or password.');
     } finally {
       setLoading(false);
     }
@@ -171,8 +176,9 @@ export function LoginPage({ onSuccess }: { onSuccess: () => void }) {
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
+    setInfoMsg('');
     if (!storeName.trim() || !fullName.trim() || !email.trim() || password.length < 6) {
-      setErrorMsg('Vui lòng nhập đầy đủ thông tin (mật khẩu tối thiểu 6 ký tự).');
+      setErrorMsg('Please complete all required fields (password must be at least 6 characters).');
       return;
     }
     setLoading(true);
@@ -186,7 +192,7 @@ export function LoginPage({ onSuccess }: { onSuccess: () => void }) {
       });
       saveSessionAndProceed(res.data);
     } catch (err: any) {
-      setErrorMsg(err.response?.data?.detail || err.response?.data?.message || 'Không thể tạo cửa hàng mới.');
+      setErrorMsg(err.response?.data?.detail || err.response?.data?.message || 'Unable to create workspace.');
     } finally {
       setLoading(false);
     }
@@ -194,257 +200,163 @@ export function LoginPage({ onSuccess }: { onSuccess: () => void }) {
 
   const handleDemoLogin = async (role: string) => {
     setErrorMsg('');
+    setInfoMsg('');
     setDemoLoading(role);
     try {
       const res = await api.post('/demo-login', { role });
       saveSessionAndProceed(res.data);
     } catch (err: any) {
-      setErrorMsg(err.response?.data?.detail || 'Không thể đăng nhập chế độ Demo.');
+      setErrorMsg(err.response?.data?.detail || 'Unable to launch sandbox session.');
     } finally {
       setDemoLoading(null);
     }
   };
 
   return (
-    <div className="min-h-screen flex">
-      {/* Left brand panel */}
-      <div className="hidden lg:flex lg:w-2/5 xl:w-1/2 bg-gradient-to-br from-brand-800 via-brand-700 to-brand-950 relative overflow-hidden">
-        <div
-          className="absolute inset-0 opacity-10"
-          style={{
-            backgroundImage:
-              'radial-gradient(circle at 20% 80%, white 1px, transparent 1px), radial-gradient(circle at 80% 20%, white 1px, transparent 1px)',
-            backgroundSize: '40px 40px',
-          }}
-        />
-        <div className="relative z-10 flex flex-col justify-between p-12 text-white">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-white/15 backdrop-blur flex items-center justify-center">
-              <TrendingUp className="w-5 h-5 text-white" />
+    <div className="min-h-screen bg-canvas relative flex flex-col justify-between px-4 py-8 sm:py-12">
+      {/* Subtle architectural ledger grid background */}
+      <div
+        className="pointer-events-none fixed inset-0"
+        style={{
+          backgroundImage:
+            'linear-gradient(to right, rgba(24, 24, 27, 0.03) 1px, transparent 1px), linear-gradient(to bottom, rgba(24, 24, 27, 0.03) 1px, transparent 1px)',
+          backgroundSize: '36px 36px',
+          maskImage: 'radial-gradient(ellipse 70% 60% at 50% 40%, black 35%, transparent 100%)',
+          WebkitMaskImage: 'radial-gradient(ellipse 70% 60% at 50% 40%, black 35%, transparent 100%)',
+        }}
+      />
+
+      <div className="relative z-10 w-full max-w-[400px] mx-auto my-auto">
+        {/* Minimal Brand Header */}
+        <div className="flex items-center justify-between mb-6">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-md bg-ink-900 flex items-center justify-center shadow-btn">
+              <Layers className="w-4 h-4 text-white" />
             </div>
             <div>
-              <div className="text-lg font-bold font-display tracking-tight">SRMS</div>
-              <div className="text-xs text-brand-200">Omnichannel Revenue Intelligence</div>
+              <div className="text-sm font-semibold text-ink-950 tracking-tight leading-none">SRMS</div>
+              <div className="text-[11px] text-ink-500 mt-0.5 leading-none">Omnichannel Revenue Ledger</div>
             </div>
           </div>
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setLangMenuOpen(!langMenuOpen)}
+              className="inline-flex items-center gap-1.5 h-7 px-2 rounded-md border border-ink-200 bg-white hover:bg-ink-50 text-[11px] font-medium text-ink-800 transition-colors"
+            >
+              <LanguageFlag code={currentLanguageMeta.code} />
+              <span className="font-mono font-semibold">{currentLanguageMeta.tag}</span>
+              <span className="text-ink-600">{currentLanguageMeta.nativeName}</span>
+              <ChevronDown className="w-3 h-3 text-ink-400" />
+            </button>
 
-          <div className="max-w-md">
-            <h1 className="text-3xl xl:text-4xl font-bold font-display tracking-tight mb-4 leading-tight">
-              Uncover real net profit across Shopee, TikTok Shop & POS.
-            </h1>
-            <p className="text-brand-100 text-base leading-relaxed mb-8">
-              Import order spreadsheets in 1 click, strip away hidden platform fees, track RFM VIP retention, and chat with your AI Business Copilot.
-            </p>
-            <div className="space-y-4">
-              {[
-                { icon: BarChart3, title: 'True Net Profit Waterfall', desc: 'See exact profit after COGS, vouchers, platform & affiliate fees' },
-                { icon: Sparkles, title: 'Closed-Loop AI & Copilot', desc: 'Auto-detect stockouts, dead-stock & bleeding orders in real time' },
-                { icon: Shield, title: 'Multi-Tenant & 5-Role RBAC', desc: 'Isolated workspaces with strict role permissions & audit logs' },
-              ].map((f) => (
-                <div key={f.title} className="flex items-start gap-3">
-                  <div className="w-9 h-9 rounded-lg bg-white/10 backdrop-blur flex items-center justify-center flex-shrink-0">
-                    <f.icon className="w-4 h-4 text-white" />
-                  </div>
-                  <div>
-                    <div className="text-sm font-semibold">{f.title}</div>
-                    <div className="text-sm text-brand-200">{f.desc}</div>
+            {langMenuOpen && (
+              <>
+                <div className="fixed inset-0 z-40" onClick={() => setLangMenuOpen(false)} />
+                <div className="absolute right-0 top-full mt-1.5 w-60 bg-white rounded-lg shadow-pop border border-ink-200 z-50 overflow-hidden animate-fade-in">
+                  <div className="max-h-72 overflow-y-auto scrollbar-thin py-1">
+                    {languages.map((l) => {
+                      const active = l.code === lang;
+                      return (
+                        <button
+                          key={l.code}
+                          type="button"
+                          onClick={() => {
+                            setLang(l.code);
+                            setLangMenuOpen(false);
+                          }}
+                          className={`w-full flex items-center justify-between gap-2 px-3 py-1.5 text-left text-xs transition-colors ${
+                            active ? 'bg-ink-100/80 text-ink-950 font-semibold' : 'text-ink-700 hover:bg-ink-50'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <LanguageFlag code={l.code} />
+                            <span className="font-mono text-[10px] font-semibold w-6 text-center py-0.5 rounded bg-ink-100 border border-ink-200 text-ink-600 flex-shrink-0">
+                              {l.tag}
+                            </span>
+                            <span className="truncate">{l.nativeName}</span>
+                          </div>
+                          {active && <Check className="w-3.5 h-3.5 text-ink-900 flex-shrink-0" />}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
-              ))}
-            </div>
+              </>
+            )}
           </div>
-
-          <div className="text-xs text-brand-200">© 2026 SRMS Platform · FastAPI + React</div>
         </div>
-      </div>
 
-      {/* Right auth panel */}
-      <div className="flex-1 flex items-center justify-center p-6 lg:p-12 bg-canvas">
-        <div className="w-full max-w-md">
-          <div className="lg:hidden flex items-center gap-2.5 mb-6">
-            <div className="w-9 h-9 rounded-lg bg-brand-600 flex items-center justify-center">
-              <TrendingUp className="w-5 h-5 text-white" />
-            </div>
-            <div>
-              <div className="text-base font-bold text-ink-900 font-display">SRMS</div>
-              <div className="text-[10px] text-ink-400">Smart Revenue Management</div>
-            </div>
-          </div>
-
-          {/* Mode Tabs */}
-          <div className="grid grid-cols-2 bg-ink-100 p-1 rounded-xl mb-6">
+        {/* Main Auth Surface */}
+        <div className="bg-white rounded-xl border border-ink-200 shadow-[0_2px_12px_rgba(9,9,11,0.04)] p-6 sm:p-7">
+          {/* Segmented Mode Control */}
+          <div className="grid grid-cols-2 bg-ink-100 p-0.5 rounded-md mb-5 border border-ink-200/60">
             <button
               type="button"
               onClick={() => {
                 setMode('login');
                 setErrorMsg('');
+                setInfoMsg('');
               }}
-              className={`py-2 text-xs font-semibold rounded-lg transition-all ${
-                mode === 'login' ? 'bg-white text-ink-900 shadow-sm' : 'text-ink-500 hover:text-ink-800'
+              className={`py-1.5 text-xs font-medium rounded-[5px] transition-all ${
+                mode === 'login' ? 'bg-white text-ink-950 shadow-btn-secondary font-semibold' : 'text-ink-500 hover:text-ink-800'
               }`}
             >
-              Sign In
+              {tx('Sign in')}
             </button>
             <button
               type="button"
               onClick={() => {
                 setMode('register');
                 setErrorMsg('');
+                setInfoMsg('');
                 setEmail('');
                 setPassword('');
               }}
-              className={`py-2 text-xs font-semibold rounded-lg transition-all flex items-center justify-center gap-1.5 ${
-                mode === 'register' ? 'bg-white text-brand-700 shadow-sm' : 'text-ink-500 hover:text-ink-800'
+              className={`py-1.5 text-xs font-medium rounded-[5px] transition-all flex items-center justify-center gap-1.5 ${
+                mode === 'register' ? 'bg-white text-ink-950 shadow-btn-secondary font-semibold' : 'text-ink-500 hover:text-ink-800'
               }`}
             >
               <Store className="w-3.5 h-3.5" />
-              Create Store (Free)
+              {tx('New workspace')}
             </button>
           </div>
 
+          <div className="mb-5">
+            <h1 className="text-base font-semibold text-ink-950 tracking-tight">
+              {mode === 'login' ? 'Sign in to your workspace' : 'Create a store workspace'}
+            </h1>
+            <p className="text-xs text-ink-500 mt-0.5">
+              {mode === 'login'
+                ? 'Reconcile Shopee, TikTok Shop & POS margins in one place.'
+                : 'Provision an isolated multi-tenant ledger in seconds.'}
+            </p>
+          </div>
+
           {errorMsg && (
-            <div className="mb-4 p-3 rounded-lg bg-danger-50 border border-danger-200 text-xs text-danger-700 font-medium">
+            <div className="mb-4 px-3 py-2.5 rounded-md bg-danger-50 border border-danger-200 text-xs text-danger-700 font-medium">
               {errorMsg}
             </div>
           )}
 
           {infoMsg && (
-            <div className="mb-4 p-3 rounded-lg bg-brand-50 border border-brand-200 text-xs text-brand-700 font-medium">
+            <div className="mb-4 px-3 py-2.5 rounded-md bg-ink-50 border border-ink-200 text-xs text-ink-700">
               {infoMsg}
             </div>
           )}
 
-          {mode === 'login' ? (
-            <>
-              <h2 className="text-xl font-bold text-ink-900 mb-1">Welcome back</h2>
-              <p className="text-sm text-ink-500 mb-5">Sign in to your SRMS workspace</p>
-
-              <form onSubmit={handleLogin} className="space-y-4">
-                <div>
-                  <label className="block text-xs font-medium text-ink-500 mb-1.5">Email</label>
-                  <input
-                    type="email"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    className={inputClass}
-                    placeholder="you@company.com"
-                    required
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-ink-500 mb-1.5">Password</label>
-                  <input
-                    type="password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    className={inputClass}
-                    placeholder="••••••••"
-                    required
-                  />
-                </div>
-                <Button
-                  variant="primary"
-                  size="lg"
-                  className="w-full"
-                  loading={loading}
-                  icon={<ArrowRight className="w-4 h-4" />}
-                  type="submit"
-                >
-                  Sign In
-                </Button>
-              </form>
-            </>
-          ) : (
-            <>
-              <h2 className="text-xl font-bold text-ink-900 mb-1">Create your store workspace</h2>
-              <p className="text-sm text-ink-500 mb-5">Launch an isolated SRMS workspace for free in seconds</p>
-
-              <form onSubmit={handleRegister} className="space-y-3.5">
-                <div>
-                  <label className="block text-xs font-medium text-ink-500 mb-1">Store / Shop Name *</label>
-                  <input
-                    type="text"
-                    value={storeName}
-                    onChange={(e) => setStoreName(e.target.value)}
-                    className={inputClass}
-                    placeholder="VD: Minh Anh Fashion Official"
-                    required
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-ink-500 mb-1">Your Full Name *</label>
-                  <input
-                    type="text"
-                    value={fullName}
-                    onChange={(e) => setFullName(e.target.value)}
-                    className={inputClass}
-                    placeholder="Nguyễn Minh Anh"
-                    required
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-ink-500 mb-1">Work Email *</label>
-                  <input
-                    type="email"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    className={inputClass}
-                    placeholder="owner@myshop.vn"
-                    required
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-ink-500 mb-1">Password (min 6 chars) *</label>
-                  <input
-                    type="password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    className={inputClass}
-                    placeholder="••••••••"
-                    required
-                  />
-                </div>
-                <label className="flex items-center gap-2 text-xs text-ink-600 cursor-pointer pt-1">
-                  <input
-                    type="checkbox"
-                    checked={seedSample}
-                    onChange={(e) => setSeedSample(e.target.checked)}
-                    className="rounded border-ink-300 text-brand-600 focus:ring-brand-500"
-                  />
-                  Khởi tạo sẵn sản phẩm & đơn Shopee mẫu để trải nghiệm ngay
-                </label>
-                <Button
-                  variant="primary"
-                  size="lg"
-                  className="w-full"
-                  loading={loading}
-                  icon={<Store className="w-4 h-4" />}
-                  type="submit"
-                >
-                  Launch Free Workspace
-                </Button>
-              </form>
-            </>
-          )}
-
-          {/* Google Sign-In / Sign-Up */}
-          <div className="mt-5">
-            <div className="relative flex items-center justify-center my-4">
-              <div className="border-t border-ink-200 w-full" />
-              <span className="bg-canvas px-3 text-[11px] font-medium text-ink-400 whitespace-nowrap">
-                or continue with Gmail
-              </span>
-              <div className="border-t border-ink-200 w-full" />
-            </div>
-
+          {/* Google Identity Services Button */}
+          <div className="mb-4">
             {googleConfig.enabled ? (
               <div className="w-full flex flex-col items-center">
                 <div
                   ref={googleBtnRef}
-                  className={`w-full flex justify-center min-h-[42px] ${googleLoading ? 'opacity-60 pointer-events-none' : ''}`}
+                  className={`w-full flex justify-center min-h-[40px] ${
+                    googleLoading ? 'opacity-60 pointer-events-none' : ''
+                  }`}
                 />
                 {googleLoading && (
-                  <span className="mt-1.5 text-xs text-ink-500">Đang xác thực tài khoản Gmail...</span>
+                  <span className="mt-1.5 text-xs text-ink-500">Verifying Google account...</span>
                 )}
               </div>
             ) : (
@@ -452,10 +364,10 @@ export function LoginPage({ onSuccess }: { onSuccess: () => void }) {
                 type="button"
                 onClick={() =>
                   setInfoMsg(
-                    'Đăng nhập Gmail cần cấu hình biến môi trường GOOGLE_CLIENT_ID trên backend (.env hoặc Render). Không lưu key vào Git.'
+                    'Google Sign-In requires GOOGLE_CLIENT_ID to be set in backend environment variables (.env or Render).',
                   )
                 }
-                className="w-full h-10 px-4 rounded-lg border border-ink-200 bg-white hover:bg-ink-50 text-sm font-medium text-ink-700 flex items-center justify-center gap-2.5 transition-colors"
+                className="w-full h-9 px-3.5 rounded-md border border-ink-200 bg-white hover:bg-ink-50 text-[13px] font-medium text-ink-800 shadow-btn-secondary flex items-center justify-center gap-2.5 transition-colors"
               >
                 <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
                   <path
@@ -475,32 +387,139 @@ export function LoginPage({ onSuccess }: { onSuccess: () => void }) {
                     d="M12 4.76c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.28 6.61l4 3.1C6.23 6.87 8.88 4.76 12 4.76z"
                   />
                 </svg>
-                {mode === 'register' ? 'Sign up with Google (Gmail)' : 'Continue with Google (Gmail)'}
+                {mode === 'register' ? 'Sign up with Google' : 'Continue with Google'}
               </button>
             )}
           </div>
 
-          {/* 1-Click Demo Sandbox */}
-          <div className="mt-6 pt-5 border-t border-ink-200">
-            <div className="flex items-center gap-1.5 text-xs font-semibold text-ink-600 mb-2.5">
-              <Play className="w-3.5 h-3.5 text-brand-600" />
-              1-Click Demo Sandbox (Try any RBAC role instantly)
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              {DEMO_ROLES.map((r) => (
-                <button
-                  key={r.id}
-                  type="button"
-                  disabled={demoLoading !== null}
-                  onClick={() => handleDemoLogin(r.id)}
-                  className="px-3 py-1.5 rounded-lg border border-ink-200 bg-white hover:border-brand-400 hover:bg-brand-50/50 text-xs font-medium text-ink-700 transition-colors disabled:opacity-50"
-                >
-                  {demoLoading === r.id ? 'Loading...' : r.label}
-                </button>
-              ))}
-            </div>
+          <div className="relative flex items-center justify-center my-4">
+            <div className="border-t border-ink-200 w-full" />
+            <span className="bg-white px-2.5 text-[11px] text-ink-400 whitespace-nowrap">or with email</span>
+            <div className="border-t border-ink-200 w-full" />
+          </div>
+
+          {mode === 'login' ? (
+            <form onSubmit={handleLogin} className="space-y-3.5">
+              <div>
+                <label className="block text-xs font-medium text-ink-700 mb-1">Work email</label>
+                <input
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  className={inputClass}
+                  placeholder="name@company.com"
+                  required
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-ink-700 mb-1">Password</label>
+                <input
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  className={inputClass}
+                  placeholder="••••••••"
+                  required
+                />
+              </div>
+              <Button
+                variant="primary"
+                size="lg"
+                className="w-full mt-1"
+                loading={loading}
+                icon={<ArrowRight className="w-3.5 h-3.5" />}
+                type="submit"
+              >
+                Continue
+              </Button>
+            </form>
+          ) : (
+            <form onSubmit={handleRegister} className="space-y-3">
+              <div>
+                <label className="block text-xs font-medium text-ink-700 mb-1">Store / Merchant name *</label>
+                <input
+                  type="text"
+                  value={storeName}
+                  onChange={(e) => setStoreName(e.target.value)}
+                  className={inputClass}
+                  placeholder="e.g. Studio North Apparel"
+                  required
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-ink-700 mb-1">Owner full name *</label>
+                <input
+                  type="text"
+                  value={fullName}
+                  onChange={(e) => setFullName(e.target.value)}
+                  className={inputClass}
+                  placeholder="Alex Nguyen"
+                  required
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-ink-700 mb-1">Work email *</label>
+                <input
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  className={inputClass}
+                  placeholder="owner@merchant.com"
+                  required
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-ink-700 mb-1">Password (min 6 characters) *</label>
+                <input
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  className={inputClass}
+                  placeholder="••••••••"
+                  required
+                />
+              </div>
+              <label className="flex items-start gap-2 text-xs text-ink-600 cursor-pointer pt-1">
+                <input
+                  type="checkbox"
+                  checked={seedSample}
+                  onChange={(e) => setSeedSample(e.target.checked)}
+                  className="mt-0.5 rounded border-ink-300 text-ink-900 focus:ring-ink-900"
+                />
+                <span>Populate starter SKUs and sample marketplace orders</span>
+              </label>
+              <Button variant="primary" size="lg" className="w-full mt-1" loading={loading} type="submit">
+                Create workspace
+              </Button>
+            </form>
+          )}
+        </div>
+
+        {/* Unobtrusive Sandbox Role Preview Bar */}
+        <div className="mt-4 rounded-xl border border-ink-200/80 bg-white/75 backdrop-blur-sm px-4 py-3">
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-[11px] font-medium text-ink-500">Quick role preview (demo workspace)</span>
+            <span className="text-[10px] font-mono text-ink-400">RBAC</span>
+          </div>
+          <div className="grid grid-cols-5 gap-1.5">
+            {DEMO_ROLES.map((r) => (
+              <button
+                key={r.id}
+                type="button"
+                disabled={demoLoading !== null}
+                onClick={() => handleDemoLogin(r.id)}
+                className="py-1 px-1.5 rounded border border-ink-200 bg-white hover:bg-ink-50 hover:border-ink-300 text-[11px] font-medium text-ink-700 transition-colors disabled:opacity-50 truncate text-center"
+              >
+                {demoLoading === r.id ? '···' : r.label}
+              </button>
+            ))}
           </div>
         </div>
+      </div>
+
+      {/* Footer */}
+      <div className="relative z-10 text-center text-[11px] text-ink-400 mt-8">
+        SRMS · Multi-Tenant Revenue & Margin Reconciliation
       </div>
     </div>
   );

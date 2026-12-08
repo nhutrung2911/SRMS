@@ -10,9 +10,9 @@ interface LineChartProps {
 }
 
 const seriesConfig = {
-  revenue: { color: '#1E66F3', label: 'Revenue' },
-  profit: { color: '#10B981', label: 'Profit' },
-  orders: { color: '#F59E0B', label: 'Orders' },
+  revenue: { color: '#18181B', label: 'Revenue' },
+  profit: { color: '#16A34A', label: 'Net Profit' },
+  orders: { color: '#635BFF', label: 'Orders' },
 };
 
 export function LineChart({
@@ -27,12 +27,11 @@ export function LineChart({
   const innerW = width - padding.left - padding.right;
   const innerH = height - padding.top - padding.bottom;
 
-  // Safe fallback if data is empty: render helpful empty state instead of crashing
   if (!data || data.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center text-ink-400 text-sm h-full" style={{ height }}>
-        <p className="font-medium text-ink-500">No data available</p>
-        <p className="text-xs text-ink-400 mt-1">There is no revenue data recorded for this time range.</p>
+        <p className="font-medium text-ink-600 text-[13px]">No ledger entries in range</p>
+        <p className="text-xs text-ink-400 mt-0.5">Import or complete orders to populate trend history.</p>
       </div>
     );
   }
@@ -54,7 +53,7 @@ export function LineChart({
     return { maxVal: max, scales: sc, xPositions: xPs };
   }, [data, series, innerW, innerH]);
 
-  const yTicks = 5;
+  const yTicks = 4;
   const tickValues = Array.from({ length: yTicks + 1 }, (_, i) => (maxVal / yTicks) * i);
 
   const handleMouseMove = (e: React.MouseEvent<SVGSVGElement>) => {
@@ -73,10 +72,10 @@ export function LineChart({
     setHoverIdx(closest);
   };
 
-  const labelInterval = Math.max(1, Math.ceil(data.length / 10));
+  const labelInterval = Math.max(1, Math.ceil(data.length / 9));
 
   return (
-    <div className="relative w-full" style={{ height }}>
+    <div className="relative w-full tabular-nums" style={{ height }}>
       <svg
         width="100%"
         height="100%"
@@ -85,7 +84,7 @@ export function LineChart({
         onMouseMove={handleMouseMove}
         onMouseLeave={() => setHoverIdx(null)}
       >
-        {/* Grid lines */}
+        {/* Crisp horizontal hairlines */}
         {tickValues.map((tv, i) => {
           const y = padding.top + innerH - (tv / maxVal) * innerH;
           return (
@@ -95,17 +94,16 @@ export function LineChart({
                 y1={y}
                 x2={width - padding.right}
                 y2={y}
-                stroke="#E2E8F0"
+                stroke="#E4E4E7"
                 strokeWidth={1}
-                strokeDasharray="3 3"
               />
               <text
-                x={padding.left - 8}
+                x={padding.left - 10}
                 y={y + 4}
                 textAnchor="end"
                 fontSize="11"
-                fill="#94A3B8"
-                fontFamily="Inter"
+                fill="#71717A"
+                fontFamily="Inter, sans-serif"
               >
                 {formatValue(tv)}
               </text>
@@ -123,8 +121,8 @@ export function LineChart({
               y={height - padding.bottom + 20}
               textAnchor="middle"
               fontSize="11"
-              fill="#94A3B8"
-              fontFamily="Inter"
+              fill="#71717A"
+              fontFamily="Inter, sans-serif"
             >
               {d.label}
             </text>
@@ -140,20 +138,18 @@ export function LineChart({
               (d, i) =>
                 `${i === 0 ? 'M' : 'L'} ${(xPositions[i] ?? 0).toFixed(1)} ${(
                   scales[s](d[s]) ?? 0
-                ).toFixed(1)}`
+                ).toFixed(1)}`,
             )
             .join(' ');
           const lastX = (xPositions[data.length - 1] ?? padding.left + innerW).toFixed(1);
           const firstX = (xPositions[0] ?? padding.left).toFixed(1);
-          const areaPath = `${path} L ${lastX} ${padding.top + innerH} L ${firstX} ${
-            padding.top + innerH
-          } Z`;
+          const areaPath = `${path} L ${lastX} ${padding.top + innerH} L ${firstX} ${padding.top + innerH} Z`;
           const gradId = `line-grad-${s}`;
           return (
             <g key={s}>
               <defs>
                 <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor={cfg.color} stopOpacity="0.12" />
+                  <stop offset="0%" stopColor={cfg.color} stopOpacity="0.08" />
                   <stop offset="100%" stopColor={cfg.color} stopOpacity="0" />
                 </linearGradient>
               </defs>
@@ -162,7 +158,7 @@ export function LineChart({
                 d={path}
                 fill="none"
                 stroke={cfg.color}
-                strokeWidth={2.5}
+                strokeWidth={2}
                 strokeLinecap="round"
                 strokeLinejoin="round"
               />
@@ -170,7 +166,7 @@ export function LineChart({
           );
         })}
 
-        {/* Hover indicator */}
+        {/* Hover crosshair */}
         {hoverIdx !== null && data[hoverIdx] && (
           <g>
             <line
@@ -178,19 +174,19 @@ export function LineChart({
               y1={padding.top}
               x2={xPositions[hoverIdx]}
               y2={padding.top + innerH}
-              stroke="#CBD5E1"
+              stroke="#A1A1AA"
               strokeWidth={1}
-              strokeDasharray="4 2"
+              strokeDasharray="3 3"
             />
             {series.map((s) => (
               <circle
                 key={s}
                 cx={xPositions[hoverIdx]}
                 cy={scales[s](data[hoverIdx][s])}
-                r={5}
+                r={4}
                 fill="white"
                 stroke={seriesConfig[s].color}
-                strokeWidth={2.5}
+                strokeWidth={2}
               />
             ))}
           </g>
@@ -200,19 +196,21 @@ export function LineChart({
       {/* Tooltip */}
       {hoverIdx !== null && data[hoverIdx] && (
         <div
-          className="absolute bg-ink-900 text-white text-xs rounded-lg px-3 py-2 pointer-events-none shadow-pop z-10 whitespace-nowrap"
+          className="absolute bg-ink-950 text-white text-xs rounded-md px-3 py-2 pointer-events-none shadow-pop z-10 whitespace-nowrap border border-ink-800"
           style={{
             left: `${(xPositions[hoverIdx] / width) * 100}%`,
             top: 4,
             transform: 'translateX(-50%)',
           }}
         >
-          <div className="font-semibold text-ink-200 mb-1">{data[hoverIdx].label}</div>
+          <div className="font-medium text-ink-300 mb-1 text-[11px]">{data[hoverIdx].label}</div>
           {series.map((s) => (
-            <div key={s} className="flex items-center gap-2">
-              <span className="w-2 h-2 rounded-full" style={{ backgroundColor: seriesConfig[s].color }} />
-              <span className="text-ink-300">{seriesConfig[s].label}:</span>
-              <span className="font-medium">{formatValue(data[hoverIdx][s])}</span>
+            <div key={s} className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-xs" style={{ backgroundColor: seriesConfig[s].color }} />
+                <span className="text-ink-300">{seriesConfig[s].label}</span>
+              </div>
+              <span className="font-semibold tabular-nums">{formatValue(data[hoverIdx][s])}</span>
             </div>
           ))}
         </div>

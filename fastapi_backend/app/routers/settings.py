@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 from app.database import get_db
-from app.models import SystemSetting, Product, Order, Customer, Recommendation, User
+from app.models import SystemSetting, Workspace, Product, Order, Customer, Recommendation, User
 from app.permissions import require_permission
 from app.services.activity_logger import ActivityLogger
 
@@ -46,16 +46,27 @@ DEFAULT_WORKSPACE_SETTINGS = {
     },
 }
 
-def _load_merged_settings(db: Session) -> tuple[dict, SystemSetting | None]:
-    row = db.query(SystemSetting).filter(SystemSetting.key == "workspace").first()
+def _settings_key_for_ws(ws_id: int) -> str:
+    return "workspace" if ws_id == 1 else f"workspace:{ws_id}"
+
+def _load_merged_settings(db: Session, ws_id: int = 1) -> tuple[dict, SystemSetting | None]:
+    key = _settings_key_for_ws(ws_id)
+    row = db.query(SystemSetting).filter(SystemSetting.key == key).first()
+    ws = db.query(Workspace).filter(Workspace.id == ws_id).first()
     stored = row.value if row and isinstance(row.value, dict) else {}
+    default_general = {
+        **DEFAULT_WORKSPACE_SETTINGS["general"],
+        **({"companyName": ws.name} if ws and ws.name else {}),
+    }
     merged = {
-        "general": {**DEFAULT_WORKSPACE_SETTINGS["general"], **stored.get("general", {})},
+        "general": {**default_general, **stored.get("general", {})},
         "notifications": {**DEFAULT_WORKSPACE_SETTINGS["notifications"], **stored.get("notifications", {})},
         "channels": {**DEFAULT_WORKSPACE_SETTINGS["channels"], **stored.get("channels", {})},
         "payment": {**DEFAULT_WORKSPACE_SETTINGS["payment"], **stored.get("payment", {})},
         "integrations": {**DEFAULT_WORKSPACE_SETTINGS["integrations"], **stored.get("integrations", {})},
     }
+    if ws and ws.name and not stored.get("general", {}).get("companyName"):
+        merged["general"]["companyName"] = ws.name
     return merged, row
 
 @router.get("/vietqr-config")
@@ -64,7 +75,7 @@ def get_vietqr_config(
     db: Session = Depends(get_db)
 ):
     """Non-sensitive VietQR bank details accessible to Staff/Manager/Admin when checking out orders."""
-    merged, _ = _load_merged_settings(db)
+    merged, _ = _load_merged_settings(db, current_user.workspace_id or 1)
     return merged["payment"]
 
 def _mask_secret(val: str) -> str:
@@ -80,7 +91,8 @@ def get_settings(
     current_user: User = Depends(require_permission("system.manage")),
     db: Session = Depends(get_db)
 ):
-    merged, row = _load_merged_settings(db)
+    ws_id = current_user.workspace_id or 1
+    merged, row = _load_merged_settings(db, ws_id)
     # Never expose plaintext API keys or bot tokens in GET responses
     safe_settings = {
         **merged,
@@ -93,12 +105,12 @@ def get_settings(
 
     today = date.today()
     month_start = datetime(today.year, today.month, 1)
-    products_cnt = db.query(func.count(Product.id)).scalar() or 0
-    orders_total = db.query(func.count(Order.id)).scalar() or 0
-    orders_month = db.query(func.count(Order.id)).filter(Order.order_date >= month_start).scalar() or 0
-    customers_cnt = db.query(func.count(Customer.id)).scalar() or 0
+    products_cnt = db.query(func.count(Product.id)).filter(Product.workspace_id == ws_id).scalar() or 0
+    orders_total = db.query(func.count(Order.id)).filter(Order.workspace_id == ws_id).scalar() or 0
+    orders_month = db.query(func.count(Order.id)).filter(Order.workspace_id == ws_id, Order.order_date >= month_start).scalar() or 0
+    customers_cnt = db.query(func.count(Customer.id)).filter(Customer.workspace_id == ws_id).scalar() or 0
     recs_total = db.query(func.count(Recommendation.id)).scalar() or 0
-    users_cnt = db.query(func.count(User.id)).scalar() or 0
+    users_cnt = db.query(func.count(User.id)).filter(User.workspace_id == ws_id).scalar() or 0
 
     return {
         "settings": safe_settings,
@@ -120,7 +132,8 @@ def update_settings(
     db: Session = Depends(get_db)
 ):
     now = datetime.utcnow()
-    merged, row = _load_merged_settings(db)
+    ws_id = current_user.workspace_id or 1
+    merged, row = _load_merged_settings(db, ws_id)
 
     incoming_int = payload.get("integrations", {})
     cleaned_int = {**merged["integrations"]}
@@ -141,18 +154,34 @@ def update_settings(
         "integrations": cleaned_int,
     }
 
+    new_company_name = str(updated_val["general"].get("companyName") or "").strip()
+    if new_company_name:
+        ws = db.query(Workspace).filter(Workspace.id == ws_id).first()
+        if ws:
+            ws.name = new_company_name[:150]
+            ws.updated_at = now
+
     if row:
         row.value = updated_val
         row.updated_by = current_user.id
         row.updated_at = now
     else:
         db.add(SystemSetting(
-            key="workspace",
+            key=_settings_key_for_ws(ws_id),
             value=updated_val,
             updated_by=current_user.id,
             updated_at=now,
         ))
     db.commit()
+
+    safe_return = {
+        **updated_val,
+        "integrations": {
+            "geminiApiKey": _mask_secret(cleaned_int.get("geminiApiKey", "")),
+            "telegramBotToken": _mask_secret(cleaned_int.get("telegramBotToken", "")),
+            "telegramChatId": cleaned_int.get("telegramChatId", ""),
+        },
+    }
 
     ActivityLogger.log(
         db=db,
@@ -164,14 +193,14 @@ def update_settings(
         metadata={"companyName": updated_val["general"].get("companyName")}
     )
 
-    return {"message": "Settings saved to database successfully", "settings": updated_val}
+    return {"message": "Settings saved to database successfully", "settings": safe_return}
 
 @router.post("/test-telegram")
 def test_telegram_alert(
     current_user: User = Depends(require_permission("system.manage")),
     db: Session = Depends(get_db)
 ):
-    merged, _ = _load_merged_settings(db)
+    merged, _ = _load_merged_settings(db, current_user.workspace_id or 1)
     token = merged["integrations"].get("telegramBotToken", "").strip()
     chat_id = merged["integrations"].get("telegramChatId", "").strip()
     if not token or not chat_id:

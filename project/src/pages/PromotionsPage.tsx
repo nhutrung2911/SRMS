@@ -285,13 +285,13 @@ export function PromotionsPage({ navigate, addToast }: PageProps & { addToast?: 
                     <span className="text-xs px-1.5 py-0.5 rounded bg-brand-50 text-brand-700 font-semibold">
                       {p.discount_type === 'PERCENT'
                         ? `-${parseFloat(p.discount_value)}%`
-                        : `-${Number(p.discount_value).toLocaleString('vi-VN')}đ`}
+                        : `-₫${Number(p.discount_value).toLocaleString('en-US')}`}
                     </span>
                   </div>
                   <div className="text-xs text-ink-400 flex items-center gap-1 mt-0.5">
                     <Calendar className="w-3 h-3" />
                     <span>
-                      {new Date(p.start_date).toLocaleDateString('vi-VN')} – {new Date(p.end_date).toLocaleDateString('vi-VN')}
+                      {new Date(p.start_date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })} – {new Date(p.end_date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
                     </span>
                   </div>
                 </div>
@@ -402,12 +402,12 @@ export function PromotionsPage({ navigate, addToast }: PageProps & { addToast?: 
                 className="w-full h-9 px-3 rounded-lg border border-ink-200 text-sm focus:outline-none focus:border-brand-500"
               >
                 <option value="PERCENT">Percentage Discount (%)</option>
-                <option value="FIXED">Fixed Amount (VNĐ)</option>
+                <option value="FIXED">Fixed Amount (VND)</option>
               </select>
             </div>
             <div>
               <label className="block text-sm font-medium text-ink-700 mb-1">
-                Discount Value * {form.discount_type === 'PERCENT' ? '(%)' : '(VNĐ)'}
+                Discount Value * {form.discount_type === 'PERCENT' ? '(%)' : '(VND)'}
               </label>
               <input
                 type="number"
@@ -444,7 +444,7 @@ export function PromotionsPage({ navigate, addToast }: PageProps & { addToast?: 
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-sm font-medium text-ink-700 mb-1">Min Order Value (VNĐ)</label>
+              <label className="block text-sm font-medium text-ink-700 mb-1">Min Order Value (VND)</label>
               <input
                 type="number"
                 min="0"

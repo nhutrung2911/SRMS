@@ -33,8 +33,13 @@ def ensure_schema_upgrades():
             conn.execute(text("ALTER TABLE users ADD COLUMN google_id VARCHAR(100) NULL"))
             conn.commit()
         if "avatar_url" not in user_cols:
-            conn.execute(text("ALTER TABLE users ADD COLUMN avatar_url VARCHAR(500) NULL"))
+            conn.execute(text("ALTER TABLE users ADD COLUMN avatar_url MEDIUMTEXT NULL"))
             conn.commit()
+        else:
+            av_col = next((c for c in insp.get_columns("users") if c["name"] == "avatar_url"), None)
+            if av_col and "CHAR" in str(av_col.get("type", "")).upper():
+                conn.execute(text("ALTER TABLE users MODIFY COLUMN avatar_url MEDIUMTEXT NULL"))
+                conn.commit()
         if "action_payload" not in rec_cols:
             conn.execute(text("ALTER TABLE recommendations ADD COLUMN action_payload JSON NULL"))
             conn.commit()

@@ -517,10 +517,10 @@ export function OrdersPage({ initialOrderId, addToast }: PageProps & { initialOr
                       className="w-56 h-auto rounded-lg border border-ink-200 bg-white p-1.5 shadow-sm"
                     />
                     <div className="text-xs text-ink-600">
-                      <strong>{vietqr.bankName}</strong> · STK: <strong className="font-mono">{vietqr.accountNo}</strong> ({vietqr.accountName})
+                      <strong>{vietqr.bankName}</strong> · Account: <strong className="font-mono">{vietqr.accountNo}</strong> ({vietqr.accountName})
                     </div>
                     <div className="text-[11px] text-ink-500">
-                      Nội dung CK: <span className="font-mono font-semibold text-brand-700">SRMS DH{detail.id}</span>
+                      Transfer memo: <span className="font-mono font-semibold text-ink-900">SRMS DH{detail.id}</span>
                     </div>
                   </div>
                 )}
@@ -681,7 +681,7 @@ export function OrdersPage({ initialOrderId, addToast }: PageProps & { initialOr
                         <option value="">No Promo</option>
                         {promotions.map(p => (
                           <option key={p.id} value={p.id}>
-                            {p.name} {p.discount_type === 'PERCENT' ? `(-${parseFloat(p.discount_value)}%)` : `(-${Number(p.discount_value).toLocaleString('vi-VN')}đ)`}
+                            {p.name} {p.discount_type === 'PERCENT' ? `(-${parseFloat(p.discount_value)}%)` : `(-₫${Number(p.discount_value).toLocaleString('en-US')})`}
                           </option>
                         ))}
                       </select>

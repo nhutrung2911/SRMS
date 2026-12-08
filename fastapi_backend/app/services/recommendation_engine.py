@@ -60,7 +60,7 @@ class RecommendationEngine:
                 type="Inventory",
                 target_type="product",
                 target_id=p.id,
-                reason=f"Tồn kho hiện tại ({p.stock_quantity} sp) dưới ngưỡng an toàn ({p.reorder_level} sp), dự kiến hết hàng sau ~{int(days_rem)} ngày (tốc độ bán {vel:.1f} sp/ngày).",
+                reason=f"Current stock ({p.stock_quantity} units) is at or below reorder threshold ({p.reorder_level} units), projected to run out in ~{int(days_rem)} days ({vel:.1f} units/day).",
                 recommended_action=f"Restock {restock_qty} units immediately to prevent stockout",
                 action_payload={"action_type": "restock_inventory", "quantity": restock_qty},
                 status="Pending",
@@ -90,7 +90,7 @@ class RecommendationEngine:
                 type="Promotion",
                 target_type="product",
                 target_id=p.id,
-                reason=f"Tồn kho đọng cao ({p.stock_quantity} sp) nhưng tốc độ bán chậm ({vel:.2f} sp/ngày trong 30 ngày qua). Biên lợi nhuận gộp hiện đạt {margin:.1f}%.",
+                reason=f"Excess on-hand stock ({p.stock_quantity} units) with low 30-day velocity ({vel:.2f} units/day). Current gross margin stands at {margin:.1f}%.",
                 recommended_action=f"Launch {disc_pct}% clearance promotion for 14 days",
                 action_payload={"action_type": "create_promotion", "discount_percent": disc_pct, "duration_days": 14},
                 status="Pending",
@@ -119,7 +119,7 @@ class RecommendationEngine:
                 type="Pricing",
                 target_type="product",
                 target_id=p.id,
-                reason=f"Sản phẩm chủ lực bán rất chạy ({vel:.1f} sp/ngày) nhưng biên lợi nhuận ({margin:.1f}%) còn dư địa tối ưu.",
+                reason=f"High-velocity flagship SKU ({vel:.1f} units/day) with room for unit margin expansion (currently {margin:.1f}%).",
                 recommended_action="Increase base price by 5% to maximize gross profit margin",
                 action_payload={"action_type": "adjust_price", "change_percent": 5},
                 status="Pending",
@@ -139,12 +139,12 @@ class RecommendationEngine:
             if key in pending_keys:
                 continue
             days_absent = (now - cust.last_purchase_date).days if cust.last_purchase_date else 90
-            spent_fmt = f"{int(float(cust.total_spending or 0)):,}₫".replace(",", ".")
+            spent_fmt = f"₫{int(float(cust.total_spending or 0)):,}"
             db.add(Recommendation(
                 type="Customer",
                 target_type="customer",
                 target_id=cust.id,
-                reason=f"Khách hàng giá trị cao (chi tiêu {spent_fmt}, {cust.total_orders} đơn) đã {days_absent} ngày chưa mua lại (nhóm At Risk).",
+                reason=f"High-LTV buyer ({spent_fmt} total spend, {cust.total_orders} orders) has not purchased in {days_absent} days (At-Risk cohort).",
                 recommended_action="Create 15% VIP Win-Back campaign for 7 days",
                 action_payload={"action_type": "winback_promotion", "discount_percent": 15, "duration_days": 7},
                 status="Pending",
@@ -157,8 +157,8 @@ class RecommendationEngine:
             db.add(Notification(
                 type="recommendation",
                 severity="info",
-                title=f"AI vừa phát hiện {created_count} đề xuất tối ưu mới",
-                message="Hệ thống đã quét tồn kho, biên lợi nhuận và tập khách hàng RFM.",
+                title=f"Ledger scan generated {created_count} new optimization action(s)",
+                message="Evaluated warehouse velocity, SKU margins, and RFM cohorts.",
                 target_page="ai-recommendations",
                 created_at=now,
             ))
@@ -245,11 +245,11 @@ class RecommendationEngine:
             duration = int(payload.get("duration_days", 14))
             if rec.target_type == "product":
                 prod = db.query(Product).filter(Product.id == rec.target_id).first()
-                promo_name = f"[AI] Clearance {int(disc_pct)}% - {prod.name if prod else f'SKU #{rec.target_id}'}"[:145]
+                promo_name = f"Clearance {int(disc_pct)}% - {prod.name if prod else f'SKU #{rec.target_id}'}"[:145]
                 target_pids = [prod.id] if prod else []
             else:
                 cust = db.query(Customer).filter(Customer.id == rec.target_id).first()
-                promo_name = f"[AI] VIP Win-Back {int(disc_pct)}% ({cust.name if cust else f'Cust #{rec.target_id}'})"[:145]
+                promo_name = f"VIP Win-Back {int(disc_pct)}% ({cust.name if cust else f'Cust #{rec.target_id}'})"[:145]
                 top_prods = db.query(Product.id).filter(Product.status == "Active").limit(5).all()
                 target_pids = [tp.id for tp in top_prods]
 

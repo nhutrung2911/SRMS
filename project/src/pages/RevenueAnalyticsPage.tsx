@@ -47,9 +47,9 @@ export function RevenueAnalyticsPage({ navigate, addToast }: PageProps) {
       } catch (err: any) {
         console.error('Failed to fetch revenue analytics:', err);
         addToast?.({
-          type: 'danger',
+          type: 'error',
           title: 'Error loading analytics',
-          message: err.response?.data?.message || 'Could not load revenue data.',
+          message: err.response?.data?.detail || err.response?.data?.message || 'Could not load revenue data.',
         });
       } finally {
         if (isMounted) setLoading(false);
@@ -94,9 +94,8 @@ export function RevenueAnalyticsPage({ navigate, addToast }: PageProps) {
   return (
     <div className="space-y-6 animate-fade-in">
       <PageHeader
-        title="Revenue Analytics"
-        subtitle="Deep dive into revenue, profit, and growth metrics across categories and customer segments."
-        breadcrumbs={[{ label: 'Revenue' }, { label: 'Revenue Analytics' }]}
+        title="Revenue & Margin"
+        subtitle="Net profit waterfall, channel fee reconciliation, and category/cohort performance."
         actions={
           <div className="flex items-center gap-3">
             <div className="relative">
@@ -169,7 +168,7 @@ export function RevenueAnalyticsPage({ navigate, addToast }: PageProps) {
                                       : 'text-danger-600'
                                     : isDeduction
                                     ? 'text-danger-600'
-                                    : 'text-brand-700'
+                                    : 'text-ink-950'
                                 }`}
                               >
                                 {item.amount < 0 ? '-' : ''}
@@ -177,9 +176,9 @@ export function RevenueAnalyticsPage({ navigate, addToast }: PageProps) {
                               </span>
                             </div>
                           </div>
-                          <div className="h-2.5 w-full bg-ink-100 rounded-full overflow-hidden">
+                          <div className="h-2 w-full bg-ink-100 rounded overflow-hidden">
                             <div
-                              className="h-full rounded-full transition-all duration-500"
+                              className="h-full rounded transition-all duration-500"
                               style={{ width: `${Math.max(pct, absAmt > 0 ? 1.5 : 0)}%`, backgroundColor: item.color }}
                             />
                           </div>

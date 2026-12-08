@@ -94,6 +94,8 @@ def _user_payload(user: User, db: Session) -> dict:
         "name": user.name,
         "email": user.email,
         "avatar_url": user.avatar_url,
+        "google_linked": bool(user.google_id),
+        "last_login_at": user.last_login_at.isoformat() if user.last_login_at else None,
         "role_id": user.role_id,
         "role": role_name,
         "status": user.status,
@@ -112,7 +114,7 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)):
     if user.status != "Active":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Tài khoản đã bị khóa"
+            detail="Account is suspended"
         )
 
     user.last_login_at = datetime.utcnow()
@@ -173,9 +175,9 @@ def register_workspace(payload: RegisterRequest, db: Session = Depends(get_db)):
             db.flush()
 
         starter_skus = [
-            ("Áo Thun Cotton Basic", f"WS{ws.id}-001", 120000, 250000, 85),
-            ("Tai Nghe Bluetooth Pro", f"WS{ws.id}-002", 340000, 620000, 42),
-            ("Bình Giữ Nhiệt Inox 500ml", f"WS{ws.id}-003", 95000, 210000, 120),
+            ("Essential Cotton Tee", f"WS{ws.id}-001", 120000, 250000, 85),
+            ("Wireless ANC Earbuds", f"WS{ws.id}-002", 340000, 620000, 42),
+            ("Insulated Steel Tumbler 500ml", f"WS{ws.id}-003", 95000, 210000, 120),
         ]
         created_prods = []
         for p_name, p_sku, p_cost, p_price, p_stock in starter_skus:
@@ -199,7 +201,7 @@ def register_workspace(payload: RegisterRequest, db: Session = Depends(get_db)):
 
         c = Customer(
             workspace_id=ws.id,
-            name="Khách hàng mẫu #1",
+            name="Sample Customer #1",
             phone=f"090{ws.id:07d}"[:10],
             total_spending=500000,
             total_orders=1,
@@ -331,7 +333,7 @@ def google_sign_in_or_register(payload: GoogleAuthRequest, db: Session = Depends
         p = Product(
             workspace_id=ws.id,
             category_id=cat.id,
-            name="Sản phẩm mẫu đầu tiên",
+            name="Starter Sample SKU",
             sku=f"WS{ws.id}-G001",
             cost_price=150000,
             base_price=320000,
@@ -347,7 +349,7 @@ def google_sign_in_or_register(payload: GoogleAuthRequest, db: Session = Depends
 
         c = Customer(
             workspace_id=ws.id,
-            name="Khách hàng Shopee mẫu",
+            name="Sample Marketplace Buyer",
             phone=f"091{ws.id:07d}"[:10],
             total_spending=320000,
             total_orders=1,
@@ -460,10 +462,35 @@ def update_profile(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
+    clean_name = (payload.name or "").strip()
+    if not clean_name:
+        raise HTTPException(status_code=422, detail="Display name cannot be empty.")
+
     old_name = current_user.name
-    current_user.name = payload.name
+    old_email = current_user.email
+    current_user.name = clean_name[:150]
+
+    if payload.email is not None:
+        clean_email = payload.email.strip().lower()
+        if not clean_email or "@" not in clean_email or "." not in clean_email.split("@")[-1]:
+            raise HTTPException(status_code=422, detail="Please enter a valid email address.")
+        if clean_email != current_user.email:
+            clash = db.query(User).filter(User.email == clean_email, User.id != current_user.id).first()
+            if clash:
+                raise HTTPException(status_code=422, detail="This email address is already used by another account.")
+            current_user.email = clean_email[:150]
+
+    if payload.avatar_url is not None:
+        av = payload.avatar_url.strip()
+        if len(av) > 300_000:
+            raise HTTPException(status_code=413, detail="Avatar image is too large (max ~220 KB).")
+        if av and not (av.startswith("https://") or av.startswith("http://") or av.startswith("data:image/")):
+            raise HTTPException(status_code=422, detail="Avatar must be an image URL or uploaded image.")
+        current_user.avatar_url = av or None
+
     current_user.updated_at = datetime.utcnow()
     db.commit()
+    db.refresh(current_user)
 
     ActivityLogger.log(
         db=db,
@@ -472,7 +499,7 @@ def update_profile(
         subject_type="User",
         subject_id=current_user.id,
         description=f"User {current_user.id} updated profile information",
-        metadata={"old_name": old_name, "new_name": payload.name}
+        metadata={"old_name": old_name, "new_name": current_user.name, "old_email": old_email, "new_email": current_user.email}
     )
 
     return {

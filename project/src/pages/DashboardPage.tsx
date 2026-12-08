@@ -7,14 +7,16 @@ import { KpiGrid } from '@/components/ui/KpiCard';
 import { LineChart } from '@/components/charts/LineChart';
 import { DonutChart } from '@/components/charts/DonutChart';
 import { formatCurrency } from '@/data';
-import { Calendar, Download, ChevronRight } from 'lucide-react';
+import { useI18n } from '@/lib/i18n';
+import { Download } from 'lucide-react';
 import api from '@/services/api';
 
-export function DashboardPage({ navigate, addToast }: PageProps) {
+export function DashboardPage({ addToast }: PageProps) {
+  const { prefs, t } = useI18n();
   const [kpiGranularity, setKpiGranularity] = useState<'today' | 'month' | 'year'>('month');
-  const [chartGranularity, setChartGranularity] = useState<'7_days' | '30_days' | '90_days'>('30_days');
+  const [chartGranularity, setChartGranularity] = useState<'7_days' | '30_days' | '90_days'>(() => prefs.defaultRange);
   const [loading, setLoading] = useState(true);
-  const [kpis, setKpis] = useState<any[]>([]);
+  const [rawKpiData, setRawKpiData] = useState<any>(null);
   const [chartData, setChartData] = useState<any[]>([]);
   const [segmentData, setSegmentData] = useState<any[]>([]);
 
@@ -28,58 +30,17 @@ export function DashboardPage({ navigate, addToast }: PageProps) {
         ]);
 
         const data = kpiRes.data.kpis;
-        // Map to KpiCard format expected by KpiGrid
-        const profitMargin = data.revenue > 0 ? (data.profit / data.revenue) * 100 : 0;
+        setRawKpiData(data);
 
-        setKpis([
-          {
-            id: 'revenue',
-            label: 'Total Revenue',
-            value: formatCurrency(data.revenue),
-            change: data.revenue_growth !== null ? Number(data.revenue_growth.toFixed(1)) : null,
-            direction: data.revenue_growth > 0 ? 'up' : (data.revenue_growth < 0 ? 'down' : 'flat'),
-            sublabel: data.revenue_growth !== null ? 'vs prev. period' : 'No prior data'
-          },
-          {
-            id: 'profit',
-            label: 'Total Profit',
-            value: formatCurrency(data.profit),
-            change: data.profit_growth !== null ? Number(data.profit_growth.toFixed(1)) : null,
-            direction: data.profit_growth > 0 ? 'up' : (data.profit_growth < 0 ? 'down' : 'flat'),
-            sublabel: data.profit_growth !== null ? 'vs prev. period' : 'No prior data'
-          },
-          {
-            id: 'margin',
-            label: 'Profit Margin',
-            value: `${profitMargin.toFixed(1)}%`,
-          },
-          {
-            id: 'orders',
-            label: 'Total Orders',
-            value: data.orders.toString(),
-            change: data.orders_growth !== null ? Number(data.orders_growth.toFixed(1)) : null,
-            direction: data.orders_growth > 0 ? 'up' : (data.orders_growth < 0 ? 'down' : 'flat'),
-            sublabel: data.orders_growth !== null ? 'vs prev. period' : 'No prior data'
-          },
-          {
-            id: 'aov',
-            label: 'Average Order Value',
-            value: formatCurrency(data.average_order_value),
-            change: data.aov_growth !== null ? Number(data.aov_growth.toFixed(1)) : null,
-            direction: data.aov_growth > 0 ? 'up' : (data.aov_growth < 0 ? 'down' : 'flat'),
-            sublabel: data.aov_growth !== null ? 'vs prev. period' : 'No prior data'
-          }
-        ]);
-
-        // Segment data for Pie Chart
+        // Segment data for Donut Chart (Stripe / Polaris muted-editorial palette)
         const colorMap: Record<string, string> = {
-          'Champions': '#10B981',
-          'Loyal': '#1E66F3',
-          'Recent': '#6366F1',
-          'Average': '#F59E0B',
-          'At Risk': '#F97316',
-          'Lost': '#EF4444',
-          'Inactive': '#94A3B8'
+          'Champions': '#18181B',
+          'Loyal': '#4F46E5',
+          'Recent': '#16A34A',
+          'Average': '#D97706',
+          'At Risk': '#EA580C',
+          'Lost': '#E11D48',
+          'Inactive': '#A1A1AA'
         };
 
         const totalSegments = kpiRes.data.customer_segments.reduce((acc: number, cur: any) => acc + cur.count, 0);
@@ -123,30 +84,83 @@ export function DashboardPage({ navigate, addToast }: PageProps) {
     fetchDashboardData();
   }, [kpiGranularity, chartGranularity]);
 
+  const kpis = rawKpiData
+    ? (() => {
+        const profitMargin = rawKpiData.revenue > 0 ? (rawKpiData.profit / rawKpiData.revenue) * 100 : 0;
+        const vsPrev = t('dash.vsPrev');
+        const noPrior = t('dash.noPrior');
+        return [
+          {
+            id: 'revenue',
+            label: t('dash.kpi.revenue'),
+            value: formatCurrency(rawKpiData.revenue),
+            change: rawKpiData.revenue_growth !== null ? Number(rawKpiData.revenue_growth.toFixed(1)) : null,
+            direction: rawKpiData.revenue_growth > 0 ? 'up' : rawKpiData.revenue_growth < 0 ? 'down' : 'flat',
+            sublabel: rawKpiData.revenue_growth !== null ? vsPrev : noPrior,
+          },
+          {
+            id: 'profit',
+            label: t('dash.kpi.profit'),
+            value: formatCurrency(rawKpiData.profit),
+            change: rawKpiData.profit_growth !== null ? Number(rawKpiData.profit_growth.toFixed(1)) : null,
+            direction: rawKpiData.profit_growth > 0 ? 'up' : rawKpiData.profit_growth < 0 ? 'down' : 'flat',
+            sublabel: rawKpiData.profit_growth !== null ? vsPrev : noPrior,
+          },
+          {
+            id: 'margin',
+            label: t('dash.kpi.margin'),
+            value: `${profitMargin.toFixed(1)}%`,
+          },
+          {
+            id: 'orders',
+            label: t('dash.kpi.orders'),
+            value: Number(rawKpiData.orders || 0).toLocaleString('en-US'),
+            change: rawKpiData.orders_growth !== null ? Number(rawKpiData.orders_growth.toFixed(1)) : null,
+            direction: rawKpiData.orders_growth > 0 ? 'up' : rawKpiData.orders_growth < 0 ? 'down' : 'flat',
+            sublabel: rawKpiData.orders_growth !== null ? vsPrev : noPrior,
+          },
+          {
+            id: 'aov',
+            label: t('dash.kpi.aov'),
+            value: formatCurrency(rawKpiData.average_order_value),
+            change: rawKpiData.aov_growth !== null ? Number(rawKpiData.aov_growth.toFixed(1)) : null,
+            direction: rawKpiData.aov_growth > 0 ? 'up' : rawKpiData.aov_growth < 0 ? 'down' : 'flat',
+            sublabel: rawKpiData.aov_growth !== null ? vsPrev : noPrior,
+          },
+        ] as any[];
+      })()
+    : [];
+
+  const granularityLabel: Record<'today' | 'month' | 'year', string> = {
+    today: t('dash.today'),
+    month: t('dash.month'),
+    year: t('dash.year'),
+  };
+
   return (
     <div className="space-y-6 animate-fade-in">
       <PageHeader
-        title="Dashboard Overview"
-        subtitle="Monitor business performance and customer distribution."
+        title={t('dash.title')}
+        subtitle={t('dash.subtitle')}
         actions={
-          <div className="flex items-center gap-3">
-            <div className="flex items-center gap-1 bg-ink-100 rounded-lg p-0.5">
+          <div className="flex items-center gap-2.5">
+            <div className="flex items-center bg-ink-100 border border-ink-200/80 rounded-md p-0.5">
               {(['today', 'month', 'year'] as const).map((g) => (
                 <button
                   key={g}
                   onClick={() => setKpiGranularity(g)}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors capitalize ${
-                    kpiGranularity === g ? 'bg-white text-ink-900 shadow-sm' : 'text-ink-500 hover:text-ink-700'
+                  className={`px-2.5 py-1 text-xs font-medium rounded-[5px] transition-colors ${
+                    kpiGranularity === g ? 'bg-white text-ink-950 shadow-btn-secondary font-semibold' : 'text-ink-500 hover:text-ink-800'
                   }`}
                 >
-                  {g}
+                  {granularityLabel[g]}
                 </button>
               ))}
             </div>
             <Button
-              variant="primary"
+              variant="secondary"
               size="md"
-              icon={<Download className="w-4 h-4" />}
+              icon={<Download className="w-3.5 h-3.5" />}
               onClick={() => {
                 if (chartData.length === 0) {
                   addToast?.({ type: 'warning', title: 'Export', message: 'No data to export yet.' });
@@ -166,7 +180,7 @@ export function DashboardPage({ navigate, addToast }: PageProps) {
                 addToast?.({ type: 'success', title: 'Report Exported', message: `Downloaded srms_dashboard_${chartGranularity}.csv` });
               }}
             >
-              Export Report
+              {t('dash.exportCsv')}
             </Button>
           </div>
         }
@@ -186,25 +200,37 @@ export function DashboardPage({ navigate, addToast }: PageProps) {
         <div className="xl:col-span-8 min-w-0">
           <Card padding="lg" className="h-full min-w-0">
             <CardHeader
-              title="Revenue & Profit Trend"
-              subtitle="Track performance over time"
+              title={t('dash.trendTitle')}
+              subtitle={t('dash.trendSubtitle')}
               action={
-                <div className="flex items-center gap-1 bg-ink-100 rounded-lg p-0.5 flex-shrink-0">
-                  {([
-                    { value: '7_days', label: '7 Days' }, 
-                    { value: '30_days', label: '30 Days' }, 
-                    { value: '90_days', label: '90 Days' }
-                  ] as const).map((g) => (
-                    <button
-                      key={g.value}
-                      onClick={() => setChartGranularity(g.value)}
-                      className={`px-2.5 sm:px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                        chartGranularity === g.value ? 'bg-white text-ink-900 shadow-sm' : 'text-ink-500 hover:text-ink-700'
-                      }`}
-                    >
-                      {g.label}
-                    </button>
-                  ))}
+                <div className="flex items-center gap-2 flex-wrap">
+                  <div className="hidden sm:flex items-center gap-3 mr-2 text-xs text-ink-500">
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="w-2 h-2 rounded-xs bg-ink-900" />
+                      Revenue
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="w-2 h-2 rounded-xs bg-success-500" />
+                      Net Profit
+                    </span>
+                  </div>
+                  <div className="flex items-center bg-ink-100 border border-ink-200/80 rounded-md p-0.5 flex-shrink-0">
+                    {([
+                      { value: '7_days', label: '7D' },
+                      { value: '30_days', label: '30D' },
+                      { value: '90_days', label: '90D' },
+                    ] as const).map((g) => (
+                      <button
+                        key={g.value}
+                        onClick={() => setChartGranularity(g.value)}
+                        className={`px-2.5 py-1 text-xs font-medium rounded-[5px] transition-colors whitespace-nowrap ${
+                          chartGranularity === g.value ? 'bg-white text-ink-950 shadow-btn-secondary font-semibold' : 'text-ink-500 hover:text-ink-800'
+                        }`}
+                      >
+                        {g.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               }
             />
@@ -227,8 +253,8 @@ export function DashboardPage({ navigate, addToast }: PageProps) {
         <div className="xl:col-span-4 min-w-0">
           <Card padding="lg" className="h-full min-w-0">
             <CardHeader
-              title="Customer Segments (RFM)"
-              subtitle="Distribution of customer base"
+              title={t('dash.segmentsTitle')}
+              subtitle={t('dash.segmentsSubtitle')}
             />
             <div className="mt-2">
               {loading ? (

@@ -24,6 +24,7 @@ class LoginResponse(BaseModel):
 class UpdateProfileRequest(BaseModel):
     name: str
     email: Optional[str] = None
+    avatar_url: Optional[str] = None
 
 class UpdatePasswordRequest(BaseModel):
     current_password: str

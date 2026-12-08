@@ -178,7 +178,7 @@ export function PromotionDetailPage({
               <span className="text-xs px-2 py-0.5 rounded-full bg-brand-50 text-brand-700 font-bold border border-brand-200">
                 {detail.discount_type === 'PERCENT'
                   ? `-${detail.discount_value}%`
-                  : `-${Number(detail.discount_value).toLocaleString('vi-VN')}đ`}
+                  : `-₫${Number(detail.discount_value).toLocaleString('en-US')}`}
               </span>
             </div>
             <div className="flex items-center gap-2 mt-2 flex-wrap text-sm text-ink-500">
@@ -226,7 +226,7 @@ export function PromotionDetailPage({
                   <div className="flex items-center gap-2 p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs mt-2">
                     <AlertCircle className="w-4 h-4 text-amber-600 flex-shrink-0" />
                     <span>
-                      <strong>Giai đoạn Sau chiến dịch (After):</strong> Đang thu thập dữ liệu (Chiến dịch hiện vẫn đang hoạt động hoặc vừa kết thúc).
+                      <strong>Post-campaign window (After):</strong> Still collecting data (campaign is currently active or recently concluded).
                     </span>
                   </div>
                 )}

@@ -6,6 +6,11 @@ export interface AuthUser {
   id: number;
   name: string;
   email: string;
+  avatar_url?: string | null;
+  google_linked?: boolean;
+  last_login_at?: string | null;
+  workspace_id?: number;
+  workspace_name?: string;
   role_id: number;
   role?: UserRole;
   status?: string;
@@ -66,10 +71,8 @@ export function getDefaultPageForRole(roleId?: number): PageId {
 
 export function isPageAccessible(roleId: number | undefined, page: PageId): boolean {
   if (!roleId) return false;
-  // All authenticated users can access their own profile
-  if (page === 'profile') return true;
-  // Settings is strictly accessible to Admin only
-  if (page === 'settings') return roleId === 1;
+  // All authenticated users can access their own profile and personal/language settings
+  if (page === 'profile' || page === 'settings') return true;
   if (roleId === 1) return true; // Admin has full access
 
   if (roleId === 4) {

@@ -3,7 +3,7 @@ import type { PageProps } from './types';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Card } from '@/components/ui/Card';
 import { InsightCard } from '@/components/InsightCard';
-import { Sparkles, Info, Loader2 } from 'lucide-react';
+import { Info, Loader2 } from 'lucide-react';
 import api from '@/services/api';
 import type { Insight } from '@/types';
 
@@ -31,20 +31,19 @@ export function AIInsightDetailPage({ navigate, addToast }: PageProps & { addToa
   return (
     <div className="space-y-6 animate-fade-in">
       <PageHeader
-        title="AI Insights"
-        subtitle="Deep-dive into AI-generated business insights and their supporting evidence."
-        breadcrumbs={[{ label: 'Intelligence' }, { label: 'AI Insights' }]}
+        title="Margin & Risk Signals"
+        subtitle="Quantitative operational anomalies detected across SKU velocity, platform fees, and customer cohorts."
       />
 
-      <Card padding="lg">
+      <Card padding="md">
         <div className="flex items-start gap-3">
-          <div className="w-8 h-8 rounded-lg bg-brand-50 flex items-center justify-center flex-shrink-0">
-            <Info className="w-4 h-4 text-brand-600" />
+          <div className="w-7 h-7 rounded-md bg-ink-100 border border-ink-200 flex items-center justify-center flex-shrink-0">
+            <Info className="w-3.5 h-3.5 text-ink-700" />
           </div>
           <div>
-            <h3 className="text-sm font-semibold text-ink-900 mb-1">How AI Insights work</h3>
-            <p className="text-sm text-ink-500 leading-relaxed">
-              Insights are dynamically synthesized from your actual operational data across inventory turnover, sales velocity, RFM customer segments, and active promotions. Each insight is backed by verified quantitative evidence to support proactive managerial decision-making.
+            <h3 className="text-[13px] font-semibold text-ink-900 mb-0.5">Signal methodology</h3>
+            <p className="text-xs text-ink-500 leading-relaxed">
+              Signals are computed directly from completed order margins, warehouse turnover horizons, RFM churn scores, and active discount ratios — surfacing concrete anomalies before they erode cash flow.
             </p>
           </div>
         </div>

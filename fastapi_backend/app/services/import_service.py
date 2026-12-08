@@ -249,7 +249,7 @@ class OmnichannelImportService:
             row_channel = str(get_val(row, "channel") or channel_name).strip()
             ord_date = _parse_date(get_val(row, "order_date"))
             ord_status = _normalize_status(get_val(row, "status", "Completed"))
-            cust_name = str(get_val(row, "customer_name") or f"Khách {row_channel} #{order_code[-4:]}").strip()
+            cust_name = str(get_val(row, "customer_name") or f"{row_channel} Buyer #{order_code[-4:]}").strip()
             cust_phone_raw = get_val(row, "customer_phone")
             cust_phone = str(cust_phone_raw).strip() if cust_phone_raw is not None and str(cust_phone_raw).strip() else None
 
@@ -309,7 +309,7 @@ class OmnichannelImportService:
 
         if used_fallback_fee:
             warnings.append(
-                f"File không có cột phí sàn chi tiết — hệ thống đã tự áp dụng mức phí mặc định {default_fee_pct}% của kênh {channel_name} từ Workspace Settings."
+                f"Spreadsheet omitted explicit fee columns — applied default {default_fee_pct}% {channel_name} fee rate from Workspace Settings."
             )
 
         new_orders = [o for o in parsed_orders if not o["is_duplicate"]]
@@ -529,8 +529,8 @@ class OmnichannelImportService:
             db.add(Notification(
                 type="order",
                 severity="danger",
-                title=f"Phát hiện {summary['loss_making_orders']} đơn hàng {summary['channel']} bị LỖ NGẦM sau phí sàn",
-                message=f"File {filename}: Tổng phí sàn & vận chuyển {int(summary['total_fees']):,}₫. Kiểm tra ngay tại Revenue Analytics.",
+                title=f"Detected {summary['loss_making_orders']} negative-margin {summary['channel']} order(s) after fees",
+                message=f"File {filename}: Total platform & shipping fees ₫{int(summary['total_fees']):,}. Inspect in Revenue & Margin.",
                 target_page="revenue-analytics",
                 created_at=now,
             ))

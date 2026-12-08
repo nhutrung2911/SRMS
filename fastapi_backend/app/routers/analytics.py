@@ -467,21 +467,21 @@ def get_revenue_analytics(
     wf_net_profit = wf_net_rev - wf_cogs - wf_plat - wf_ship - wf_aff
 
     profit_waterfall = [
-        {"step": "Gross Revenue", "label": "Doanh thu gộp", "amount": round(wf_gross), "type": "total", "color": "#1E66F3"},
-        {"step": "Discounts", "label": "Giảm giá & Voucher", "amount": -round(wf_disc), "type": "deduction", "color": "#F59E0B"},
-        {"step": "COGS", "label": "Giá vốn hàng bán (COGS)", "amount": -round(wf_cogs), "type": "deduction", "color": "#64748B"},
-        {"step": "Platform Fees", "label": "Phí sàn TMĐT", "amount": -round(wf_plat), "type": "deduction", "color": "#EF4444"},
-        {"step": "Shipping & Ads", "label": "Phí Ship & Affiliate", "amount": -round(wf_ship + wf_aff), "type": "deduction", "color": "#EC4899"},
-        {"step": "True Net Profit", "label": "Lợi nhuận ròng thực", "amount": round(wf_net_profit), "type": "result", "color": "#10B981" if wf_net_profit >= 0 else "#DC2626"},
+        {"step": "Gross Revenue", "label": "Gross GMV", "amount": round(wf_gross), "type": "total", "color": "#18181B"},
+        {"step": "Discounts", "label": "Discounts & Vouchers", "amount": -round(wf_disc), "type": "deduction", "color": "#D97706"},
+        {"step": "COGS", "label": "Cost of Goods (COGS)", "amount": -round(wf_cogs), "type": "deduction", "color": "#52525B"},
+        {"step": "Platform Fees", "label": "Marketplace Fees", "amount": -round(wf_plat), "type": "deduction", "color": "#E11D48"},
+        {"step": "Shipping & Ads", "label": "Shipping & Affiliate", "amount": -round(wf_ship + wf_aff), "type": "deduction", "color": "#BE123C"},
+        {"step": "True Net Profit", "label": "True Net Profit", "amount": round(wf_net_profit), "type": "result", "color": "#16A34A" if wf_net_profit >= 0 else "#BE123C"},
     ]
 
     # 7. Omnichannel Profitability Breakdown
     channel_colors = {
-        "Shopee": "#EE4D2D",
-        "TikTok Shop": "#111827",
-        "KiotViet": "#0EA5E9",
-        "Website / D2C": "#1E66F3",
-        "POS": "#10B981",
+        "Shopee": "#EA580C",
+        "TikTok Shop": "#18181B",
+        "KiotViet": "#4F46E5",
+        "Website / D2C": "#52525B",
+        "POS": "#16A34A",
     }
     ch_rows = db.query(
         func.coalesce(Order.channel, "POS").label("channel"),

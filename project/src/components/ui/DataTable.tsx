@@ -1,5 +1,6 @@
 import { cn } from '@/lib/utils';
 import { Loader2 } from 'lucide-react';
+import { useI18n } from '@/lib/i18n';
 
 interface TableColumn<T> {
   key: string;
@@ -20,42 +21,51 @@ interface DataTableProps<T> {
   isLoading?: boolean;
 }
 
-export function DataTable<T>({ columns, data, rowKey, onRowClick, emptyState, className, isLoading }: DataTableProps<T>) {
+export function DataTable<T>({
+  columns,
+  data,
+  rowKey,
+  onRowClick,
+  emptyState,
+  className,
+  isLoading,
+}: DataTableProps<T>) {
+  const { tx } = useI18n();
   return (
     <div className={cn('w-full overflow-x-auto scrollbar-thin', className)}>
-      <table className="w-full text-sm">
+      <table className="w-full text-[13px] tabular-nums border-collapse">
         <thead>
-          <tr className="border-b border-ink-200">
+          <tr className="border-y border-ink-200 bg-ink-50/70">
             {columns.map((col) => (
               <th
                 key={col.key}
                 className={cn(
-                  'px-4 py-3 text-xs font-semibold text-ink-500 uppercase tracking-wider whitespace-nowrap',
+                  'px-4 py-2.5 text-[11px] font-semibold text-ink-500 uppercase tracking-wider whitespace-nowrap select-none',
                   col.align === 'right' && 'text-right',
                   col.align === 'center' && 'text-center',
                   col.align !== 'right' && col.align !== 'center' && 'text-left',
                 )}
                 style={col.width ? { width: col.width } : undefined}
               >
-                {col.label}
+                {tx(col.label)}
               </th>
             ))}
           </tr>
         </thead>
-        <tbody>
+        <tbody className="divide-y divide-ink-100">
           {isLoading ? (
             <tr>
-              <td colSpan={columns.length} className="px-4 py-16 text-center">
+              <td colSpan={columns.length} className="px-4 py-14 text-center">
                 <div className="flex flex-col items-center justify-center text-ink-400">
-                  <Loader2 className="w-8 h-8 animate-spin text-brand-500 mb-4" />
-                  <span className="text-sm">Loading data...</span>
+                  <Loader2 className="w-5 h-5 animate-spin text-ink-500 mb-2.5" />
+                  <span className="text-xs font-medium">{tx('Loading records...')}</span>
                 </div>
               </td>
             </tr>
           ) : data.length === 0 ? (
             <tr>
               <td colSpan={columns.length} className="px-4 py-12 text-center">
-                {emptyState ?? <span className="text-ink-400">No data available</span>}
+                {emptyState ?? <span className="text-xs text-ink-400">{tx('No records match the current filter.')}</span>}
               </td>
             </tr>
           ) : (
@@ -64,20 +74,20 @@ export function DataTable<T>({ columns, data, rowKey, onRowClick, emptyState, cl
                 key={rowKey(row)}
                 onClick={() => onRowClick?.(row)}
                 className={cn(
-                  'border-b border-ink-100 transition-colors',
-                  onRowClick && 'cursor-pointer hover:bg-ink-50/60',
+                  'transition-colors',
+                  onRowClick ? 'cursor-pointer hover:bg-ink-50/80' : 'hover:bg-ink-50/40',
                 )}
               >
                 {columns.map((col) => (
                   <td
                     key={col.key}
                     className={cn(
-                      'px-4 py-3 text-ink-700 whitespace-nowrap',
+                      'px-4 py-2.5 text-ink-700 whitespace-nowrap',
                       col.align === 'right' && 'text-right',
                       col.align === 'center' && 'text-center',
                     )}
                   >
-                    {col.render ? col.render(row) : (row as Record<string, unknown>)[col.key] as React.ReactNode}
+                    {col.render ? col.render(row) : ((row as Record<string, unknown>)[col.key] as React.ReactNode)}
                   </td>
                 ))}
               </tr>

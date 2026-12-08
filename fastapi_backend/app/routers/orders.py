@@ -305,8 +305,8 @@ def update_order_status(
                     db.add(Notification(
                         type="inventory",
                         severity="danger" if product.stock_quantity == 0 else "warning",
-                        title=f"Cảnh báo tồn kho: {product.name} còn {product.stock_quantity} sp",
-                        message=f"Đơn #{order.id} vừa hoàn tất làm tồn kho chạm ngưỡng cảnh báo ({product.reorder_level} sp).",
+                        title=f"Low stock alert: {product.name} ({product.stock_quantity} left)",
+                        message=f"Order #{order.id} completion pushed stock to reorder threshold ({product.reorder_level} units).",
                         target_page="inventory",
                         target_id=str(product.id),
                         created_at=now,

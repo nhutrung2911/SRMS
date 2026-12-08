@@ -1,9 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { PageId } from '@/types';
 import { cn } from '@/lib/utils';
 import {
   LayoutDashboard,
-  TrendingUp,
   LineChart,
   Package,
   ShoppingCart,
@@ -11,69 +10,71 @@ import {
   Boxes,
   Tags,
   Megaphone,
-  Sparkles,
-  Lightbulb,
+  Activity,
+  SlidersHorizontal,
   UserCog,
   Settings,
-  ChevronLeft,
-  ChevronRight,
+  PanelLeftClose,
+  PanelLeftOpen,
   BarChart3,
   History,
+  Layers,
 } from 'lucide-react';
 import { getCurrentUser, isPageAccessible } from '@/lib/auth';
+import { useI18n, type TranslationKey } from '@/lib/i18n';
 
 interface NavItem {
   id: PageId;
-  label: string;
+  labelKey: TranslationKey;
   icon: React.ComponentType<{ className?: string; style?: React.CSSProperties }>;
 }
 
 interface NavGroup {
-  title: string;
+  titleKey: TranslationKey;
   items: NavItem[];
 }
 
 const navGroups: NavGroup[] = [
   {
-    title: 'Overview',
-    items: [{ id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard }],
+    titleKey: 'nav.group.overview',
+    items: [{ id: 'dashboard', labelKey: 'nav.dashboard', icon: LayoutDashboard }],
   },
   {
-    title: 'Revenue',
+    titleKey: 'nav.group.analytics',
     items: [
-      { id: 'revenue-analytics', label: 'Revenue Analytics', icon: BarChart3 },
-      { id: 'forecast', label: 'Forecast', icon: LineChart },
+      { id: 'revenue-analytics', labelKey: 'nav.revenue', icon: BarChart3 },
+      { id: 'forecast', labelKey: 'nav.forecast', icon: LineChart },
     ],
   },
   {
-    title: 'Commerce',
+    titleKey: 'nav.group.commerce',
     items: [
-      { id: 'products-analytics', label: 'Product Analytics', icon: Package },
-      { id: 'products', label: 'Products', icon: Tags },
-      { id: 'orders', label: 'Orders', icon: ShoppingCart },
-      { id: 'customers-analytics', label: 'Customers', icon: Users },
+      { id: 'orders', labelKey: 'nav.orders', icon: ShoppingCart },
+      { id: 'products', labelKey: 'nav.products', icon: Tags },
+      { id: 'products-analytics', labelKey: 'nav.productsAnalytics', icon: Package },
+      { id: 'customers-analytics', labelKey: 'nav.customers', icon: Users },
     ],
   },
   {
-    title: 'Operations',
+    titleKey: 'nav.group.operations',
     items: [
-      { id: 'inventory', label: 'Inventory', icon: Boxes },
-      { id: 'promotions', label: 'Promotions', icon: Megaphone },
+      { id: 'inventory', labelKey: 'nav.inventory', icon: Boxes },
+      { id: 'promotions', labelKey: 'nav.promotions', icon: Megaphone },
     ],
   },
   {
-    title: 'Intelligence',
+    titleKey: 'nav.group.optimization',
     items: [
-      { id: 'ai-recommendations', label: 'AI Recommendations', icon: Lightbulb },
-      { id: 'ai-insight-detail', label: 'AI Insights', icon: Sparkles },
+      { id: 'ai-recommendations', labelKey: 'nav.recommendations', icon: SlidersHorizontal },
+      { id: 'ai-insight-detail', labelKey: 'nav.insights', icon: Activity },
     ],
   },
   {
-    title: 'System',
+    titleKey: 'nav.group.workspace',
     items: [
-      { id: 'activity-logs', label: 'Activity Log', icon: History },
-      { id: 'users', label: 'Users', icon: UserCog },
-      { id: 'settings', label: 'Settings', icon: Settings },
+      { id: 'activity-logs', labelKey: 'nav.activityLogs', icon: History },
+      { id: 'users', labelKey: 'nav.users', icon: UserCog },
+      { id: 'settings', labelKey: 'nav.settings', icon: Settings },
     ],
   },
 ];
@@ -87,9 +88,25 @@ interface SidebarProps {
   onCloseMobile: () => void;
 }
 
-export function Sidebar({ currentPage, onNavigate, collapsed, onToggleCollapse, mobileOpen, onCloseMobile }: SidebarProps) {
-  const user = getCurrentUser();
+export function Sidebar({
+  currentPage,
+  onNavigate,
+  collapsed,
+  onToggleCollapse,
+  mobileOpen,
+  onCloseMobile,
+}: SidebarProps) {
+  const { t } = useI18n();
+  const [user, setUser] = useState(() => getCurrentUser());
+
+  useEffect(() => {
+    const syncUser = () => setUser(getCurrentUser());
+    window.addEventListener('user-updated', syncUser);
+    return () => window.removeEventListener('user-updated', syncUser);
+  }, []);
+
   const roleId = user?.role_id ?? 1;
+  const workspaceTitle = user?.workspace_name || 'SRMS Workspace';
 
   const visibleGroups = navGroups
     .map((group) => ({
@@ -97,46 +114,49 @@ export function Sidebar({ currentPage, onNavigate, collapsed, onToggleCollapse, 
       items: group.items.filter((item) => isPageAccessible(roleId, item.id)),
     }))
     .filter((group) => group.items.length > 0);
+
   return (
     <>
-      {/* Mobile overlay */}
       {mobileOpen && (
-        <div className="fixed inset-0 bg-ink-900/40 z-40 lg:hidden" onClick={onCloseMobile} />
+        <div className="fixed inset-0 bg-ink-950/35 z-40 lg:hidden" onClick={onCloseMobile} />
       )}
 
       <aside
         className={cn(
-          'fixed lg:sticky top-0 left-0 z-50 lg:z-auto h-screen bg-white border-r border-ink-200/60 flex flex-col flex-shrink-0 transition-all duration-300',
-          collapsed ? 'w-16' : 'w-52 xl:w-56',
+          'fixed lg:sticky top-0 left-0 z-50 lg:z-auto h-screen bg-[#F3F4F5] border-r border-ink-200 flex flex-col flex-shrink-0 transition-[width,transform] duration-200',
+          collapsed ? 'w-14' : 'w-56',
           mobileOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0',
         )}
       >
-        {/* Logo */}
-        <div className="h-14 flex items-center gap-2.5 px-3.5 border-b border-ink-200/60 flex-shrink-0">
-          <div className="w-8 h-8 rounded-lg bg-brand-600 flex items-center justify-center flex-shrink-0">
-            <TrendingUp className="w-4 h-4 text-white" />
+        {/* Workspace Header */}
+        <div className="h-12 flex items-center gap-2.5 px-3 border-b border-ink-200 flex-shrink-0">
+          <div className="w-7 h-7 rounded-md bg-ink-900 flex items-center justify-center flex-shrink-0 shadow-btn">
+            <Layers className="w-3.5 h-3.5 text-white" />
           </div>
           {!collapsed && (
-            <div className="min-w-0 animate-fade-in">
-              <div className="text-sm font-bold text-ink-900 font-display tracking-tight leading-tight">SRMS</div>
-              <div className="text-[10px] text-ink-400 truncate leading-tight">Revenue Management</div>
+            <div className="min-w-0 flex-1">
+              <div className="text-[13px] font-semibold text-ink-950 tracking-tight truncate leading-tight">
+                {workspaceTitle}
+              </div>
+              <div className="text-[11px] text-ink-500 truncate leading-tight">{t('nav.subtitle')}</div>
             </div>
           )}
         </div>
 
         {/* Navigation */}
-        <nav className="flex-1 overflow-y-auto scrollbar-thin py-2 px-2 space-y-2.5">
+        <nav className="flex-1 overflow-y-auto scrollbar-thin py-3 px-2 space-y-4">
           {visibleGroups.map((group) => (
-            <div key={group.title}>
+            <div key={group.titleKey}>
               {!collapsed && (
-                <div className="px-2.5 mb-1 text-[10px] font-semibold text-ink-400 uppercase tracking-wider">
-                  {group.title}
+                <div className="px-2.5 mb-1 text-[11px] font-medium text-ink-400 tracking-wide">
+                  {t(group.titleKey)}
                 </div>
               )}
               <div className="space-y-0.5">
                 {group.items.map((item) => {
                   const isActive = currentPage === item.id;
                   const Icon = item.icon;
+                  const label = t(item.labelKey);
                   return (
                     <button
                       key={item.id}
@@ -145,20 +165,24 @@ export function Sidebar({ currentPage, onNavigate, collapsed, onToggleCollapse, 
                         onCloseMobile();
                       }}
                       className={cn(
-                        'w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[13px] font-medium transition-colors relative group',
+                        'w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-[13px] transition-all duration-100 relative group',
                         isActive
-                          ? 'bg-brand-50 text-brand-700'
-                          : 'text-ink-600 hover:bg-ink-50 hover:text-ink-900',
+                          ? 'bg-white text-ink-950 font-semibold shadow-[0_1px_2px_rgba(9,9,11,0.06)] ring-1 ring-ink-200/90'
+                          : 'text-ink-600 font-medium hover:bg-ink-200/50 hover:text-ink-900',
                         collapsed && 'justify-center px-0',
                       )}
-                      title={collapsed ? item.label : undefined}
+                      title={collapsed ? label : undefined}
                     >
-                      {isActive && <span className="absolute left-0 top-1/2 -translate-y-1/2 w-1 h-4 bg-brand-600 rounded-r-full" />}
-                      <Icon className="w-4 h-4 flex-shrink-0" />
-                      {!collapsed && <span className="truncate">{item.label}</span>}
+                      <Icon
+                        className={cn(
+                          'w-4 h-4 flex-shrink-0 transition-colors',
+                          isActive ? 'text-ink-900' : 'text-ink-500 group-hover:text-ink-800',
+                        )}
+                      />
+                      {!collapsed && <span className="truncate">{label}</span>}
                       {collapsed && (
                         <span className="absolute left-full ml-2 px-2 py-1 bg-ink-900 text-white text-xs rounded-md opacity-0 group-hover:opacity-100 pointer-events-none whitespace-nowrap z-50 shadow-pop">
-                          {item.label}
+                          {label}
                         </span>
                       )}
                     </button>
@@ -170,12 +194,19 @@ export function Sidebar({ currentPage, onNavigate, collapsed, onToggleCollapse, 
         </nav>
 
         {/* Collapse toggle */}
-        <div className="border-t border-ink-200/60 p-1.5 flex-shrink-0 hidden lg:block">
+        <div className="border-t border-ink-200 p-1.5 flex-shrink-0 hidden lg:block">
           <button
             onClick={onToggleCollapse}
-            className="w-full flex items-center justify-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium text-ink-500 hover:bg-ink-50 hover:text-ink-900 transition-colors"
+            className="w-full flex items-center justify-center gap-2 px-2.5 py-1.5 rounded-md text-xs font-medium text-ink-500 hover:bg-ink-200/60 hover:text-ink-900 transition-colors"
           >
-            {collapsed ? <ChevronRight className="w-4 h-4" /> : <><ChevronLeft className="w-4 h-4" /> <span>Collapse</span></>}
+            {collapsed ? (
+              <PanelLeftOpen className="w-4 h-4" />
+            ) : (
+              <>
+                <PanelLeftClose className="w-3.5 h-3.5" />
+                <span>{t('nav.collapse')}</span>
+              </>
+            )}
           </button>
         </div>
       </aside>

@@ -10,6 +10,7 @@ router = APIRouter(prefix="/api/copilot", tags=["AI Business Copilot"])
 
 class CopilotChatRequest(BaseModel):
     message: str
+    language: str = "en"
 
 @router.post("/chat")
 def copilot_chat(
@@ -20,4 +21,4 @@ def copilot_chat(
     msg = payload.message.strip()
     if not msg:
         raise HTTPException(status_code=422, detail="Message cannot be empty.")
-    return CopilotService.chat(db, msg)
+    return CopilotService.chat(db, msg, language=payload.language)

@@ -1,4 +1,5 @@
 import { cn } from '@/lib/utils';
+import { useI18n } from '@/lib/i18n';
 
 interface CardProps extends React.HTMLAttributes<HTMLDivElement> {
   children: React.ReactNode;
@@ -7,9 +8,9 @@ interface CardProps extends React.HTMLAttributes<HTMLDivElement> {
 }
 
 const paddingMap = {
-  sm: 'p-4',
-  md: 'p-5',
-  lg: 'p-6',
+  sm: 'p-3.5',
+  md: 'p-4 sm:p-5',
+  lg: 'p-5 sm:p-6',
   none: '',
 };
 
@@ -17,8 +18,8 @@ export function Card({ children, className, padding = 'md', hover = false, ...pr
   return (
     <div
       className={cn(
-        'bg-white rounded-xl border border-ink-200/60 shadow-card min-w-0',
-        hover && 'transition-shadow hover:shadow-card-hover',
+        'bg-white rounded-lg border border-ink-200 shadow-card min-w-0',
+        hover && 'transition-all duration-150 hover:border-ink-300 hover:shadow-card-hover',
         paddingMap[padding],
         className,
       )}
@@ -37,11 +38,12 @@ interface CardHeaderProps {
 }
 
 export function CardHeader({ title, subtitle, action, className }: CardHeaderProps) {
+  const { tx } = useI18n();
   return (
     <div className={cn('flex flex-wrap items-start justify-between gap-2 sm:gap-4 mb-4 min-w-0', className)}>
       <div className="min-w-0 flex-1">
-        <h3 className="text-base font-semibold text-ink-900 truncate">{title}</h3>
-        {subtitle && <p className="text-xs sm:text-sm text-ink-500 mt-0.5">{subtitle}</p>}
+        <h3 className="text-[15px] font-semibold text-ink-900 tracking-tight truncate">{tx(title)}</h3>
+        {subtitle && <p className="text-xs text-ink-500 mt-0.5 leading-relaxed">{tx(subtitle)}</p>}
       </div>
       {action && <div className="flex-shrink-0">{action}</div>}
     </div>

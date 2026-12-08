@@ -1,4 +1,5 @@
 import { cn } from '@/lib/utils';
+import { useI18n } from '@/lib/i18n';
 
 interface Tab {
   id: string;
@@ -14,6 +15,7 @@ interface TabsProps {
 }
 
 export function Tabs({ tabs, activeTab, onTabChange, className }: TabsProps) {
+  const { tx } = useI18n();
   return (
     <div className={cn('flex items-center gap-1 border-b border-ink-200 overflow-x-auto scrollbar-thin', className)}>
       {tabs.map((tab) => {
@@ -23,20 +25,22 @@ export function Tabs({ tabs, activeTab, onTabChange, className }: TabsProps) {
             key={tab.id}
             onClick={() => onTabChange(tab.id)}
             className={cn(
-              'relative px-3 py-2.5 text-sm font-medium transition-colors whitespace-nowrap flex items-center gap-2',
-              isActive ? 'text-brand-700' : 'text-ink-500 hover:text-ink-800',
+              'relative px-3 py-2 text-[13px] font-medium transition-colors whitespace-nowrap flex items-center gap-1.5',
+              isActive ? 'text-ink-950 font-semibold' : 'text-ink-500 hover:text-ink-800',
             )}
           >
-            {tab.label}
+            {tx(tab.label)}
             {tab.count !== undefined && (
-              <span className={cn(
-                'text-xs px-1.5 py-0.5 rounded-md font-medium',
-                isActive ? 'bg-brand-100 text-brand-700' : 'bg-ink-100 text-ink-500',
-              )}>
+              <span
+                className={cn(
+                  'text-[11px] px-1.5 py-0.5 rounded font-medium tabular-nums',
+                  isActive ? 'bg-ink-900 text-white' : 'bg-ink-100 text-ink-600',
+                )}
+              >
                 {tab.count}
               </span>
             )}
-            {isActive && <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-brand-600 rounded-full" />}
+            {isActive && <span className="absolute bottom-0 left-0 right-0 h-[2px] bg-ink-900" />}
           </button>
         );
       })}

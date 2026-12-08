@@ -270,7 +270,7 @@ export function UsersPage({ addToast }: PageProps) {
               type="text"
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
-              placeholder="Nguyễn Văn A"
+              placeholder="Alex Nguyen"
               className="w-full h-9 px-3 rounded-lg border border-ink-200 bg-white text-sm focus:outline-none focus:border-brand-500"
             />
           </div>
