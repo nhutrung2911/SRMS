@@ -17,10 +17,9 @@
 - [System Architecture](#system-architecture)
 - [Tech Stack](#tech-stack)
 - [Role-Based Access Control (RBAC)](#role-based-access-control-rbac)
-- [Authentication & Gmail OAuth 2.0](#authentication--gmail-oauth-20)
+- [Authentication & Multi-Tenant Onboarding](#authentication--multi-tenant-onboarding)
 - [Security Hardening](#security-hardening)
 - [Installation & Getting Started](#installation--getting-started)
-- [Zero-Secret Cloud Deployment](#zero-secret-cloud-deployment)
 - [Directory Structure](#directory-structure)
 - [Core Business Rules](#core-business-rules)
 - [Screenshots](#screenshots)
@@ -65,6 +64,9 @@ Clusters customers algorithmically via RFM scoring into *Champions, Loyal, Poten
 ### 🛍️ Multi-Tenant SaaS & ACID Order Lifecycle
 * **Workspace Isolation:** Every registered store (via email/password or Gmail OAuth) receives a completely isolated multi-tenant workspace (`workspace_id` scoped across all queries).
 * **ACID Orders & Inventory Velocity:** Full `Pending → Completed → Refunded / Cancelled` lifecycle with atomic inventory deduction/restoration, run-out horizon alerts, and immutable audit logs.
+
+### 🌐 10-Language Global Localization & Account Preferences
+Instant zero-reload interface switching across **10 global & APAC languages** (`English`, `Tiếng Việt`, `简体中文`, `日本語`, `한국어`, `ภาษาไทย`, `Bahasa Indonesia`, `Français`, `Español`, `Deutsch`) with crisp inline SVG national flags, configurable financial number notation (Compact vs. Full Accounting), and full user profile/avatar management.
 
 ---
 
@@ -113,31 +115,20 @@ Strict permissions are enforced on both the React UI and every FastAPI route dep
 
 ---
 
-## Authentication & Gmail OAuth 2.0
+## Authentication & Multi-Tenant Onboarding
 
 SRMS supports 3 seamless ways to get started on `/login`:
-1. **Continue / Sign up with Google (Gmail):**
-   * `GET /api/auth/google/config` returns `{ enabled, client_id }` so the login page automatically renders the official Google Identity Services button when configured.
-   * `POST /api/auth/google` verifies the Google ID Token directly against `https://oauth2.googleapis.com/tokeninfo`, strictly validating `aud == GOOGLE_CLIENT_ID` and `email_verified == true`.
-   * First-time Gmail users automatically receive an isolated SaaS **Workspace** + **Admin** owner account (with optional starter Shopee sample data). Returning users sign directly into their existing workspace.
-2. **Email & Password Registration (`POST /api/register` & `POST /api/login`):** Create a custom store workspace directly from the **Create Store (Free)** tab.
-3. **1-Click Demo Sandbox (`POST /api/demo-login`):** Instantly test any of the 5 RBAC roles without typing credentials.
-
-### Enabling Gmail Sign-In (Free, 3 Steps)
-1. Open **Google Cloud Console** → **APIs & Services** → **Credentials** → **Create Credentials** → **OAuth client ID** → **Web application**.
-2. Add **Authorized JavaScript origins**:
-   * Local: `http://localhost:5173`
-   * Production: your Vercel URL (e.g., `https://your-app.vercel.app`)
-3. Set `GOOGLE_CLIENT_ID=<your-client-id>.apps.googleusercontent.com` in `fastapi_backend/.env` (local) or Render **Environment Variables** (production). **Never commit real keys to Git.**
+1. **Google OAuth 2.0 (Gmail Sign-In / Sign-Up):** Verifies Google Identity Services ID Tokens server-side (`POST /api/auth/google`), automatically provisioning an isolated SaaS **Workspace** + **Admin** owner account for first-time users or signing returning users into their existing workspace.
+2. **Email & Password Registration (`POST /api/register` & `POST /api/login`):** Create a custom store workspace directly from the **New workspace** tab.
+3. **1-Click Role Preview (`POST /api/demo-login`):** Instantly explore any of the 5 RBAC roles inside the demo workspace.
 
 ---
 
 ## Security Hardening
 
-* **Rate Limiting Middleware:** Sliding-window per-IP rate limiting across `auth` (`20 req/min`, including `/api/login`, `/api/register`, `/api/auth/google`), `ai` (`30 req/min`), and `api` (`180 req/min`) buckets.
+* **Rate Limiting Middleware:** Sliding-window per-IP rate limiting across `auth` (`20 req/min`), `ai` (`30 req/min`), and `api` (`180 req/min`) buckets.
 * **OWASP Security Headers:** `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy`, and `Strict-Transport-Security` (in production).
-* **Production Guardrails:** Interactive Swagger/ReDoc docs are automatically disabled when `ENVIRONMENT=production`; unhandled exceptions return sanitized `500` responses without leaking stack traces; `SECRET_KEY` is enforced in production.
-* **Zero-Secret Repository:** All sensitive keys (`SECRET_KEY`, `DATABASE_URL`, `GOOGLE_CLIENT_ID`, `GEMINI_API_KEY`) are managed strictly via environment variables (`.env` is gitignored; `render.yaml` uses `sync: false`).
+* **Production Guardrails:** Interactive API docs are automatically disabled in production mode, and unhandled exceptions return sanitized `500` responses without leaking internal stack traces.
 
 ---
 
@@ -193,14 +184,6 @@ cd fastapi_backend
 | **Manager** | `manager@srms.com` | `password` |
 | **Staff** | `staff1@srms.com` | `password` |
 | **Customer Service** | `cs@srms.com` | `password` |
-
----
-
-## Zero-Secret Cloud Deployment
-
-* **Database:** Create a free **TiDB Cloud Serverless** MySQL-compatible cluster and copy the TLS `DATABASE_URL`.
-* **Backend (Render):** Connect this repository using [render.yaml](render.yaml). Configure `DATABASE_URL`, `ALLOWED_ORIGINS`, and optional `GOOGLE_CLIENT_ID` / `GEMINI_API_KEY` directly in the Render Dashboard (`SECRET_KEY` is auto-generated).
-* **Frontend (Vercel):** Deploy the `project/` root directory using [vercel.json](vercel.json) and set `VITE_API_URL` to your Render backend URL.
 
 ---
 
