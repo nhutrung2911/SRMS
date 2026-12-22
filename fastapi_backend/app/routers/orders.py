@@ -13,6 +13,7 @@ from app.auth import get_current_user
 from app.schemas import OrderCreateRequest, OrderUpdateRequest
 from app.services.activity_logger import ActivityLogger
 from app.services.rfm_service import RfmService
+from app.tenant import require_workspace_id
 
 router = APIRouter(prefix="/api", tags=["Orders"])
 
@@ -177,7 +178,8 @@ def create_order(
     if not payload.items:
         raise HTTPException(status_code=422, detail="Order items cannot be empty")
 
-    customer = db.query(Customer).filter(Customer.id == payload.customer_id).first()
+    ws_id = require_workspace_id(current_user)
+    customer = db.query(Customer).filter(Customer.workspace_id == ws_id, Customer.id == payload.customer_id).first()
     if not customer:
         raise HTTPException(status_code=404, detail="Customer not found")
 
@@ -189,7 +191,7 @@ def create_order(
     now = datetime.utcnow()
 
     for item in payload.items:
-        product = db.query(Product).filter(Product.id == item.product_id).first()
+        product = db.query(Product).filter(Product.workspace_id == ws_id, Product.id == item.product_id).first()
         if not product:
             raise HTTPException(status_code=404, detail=f"Product ID {item.product_id} not found.")
 
@@ -198,8 +200,10 @@ def create_order(
         item_discount = 0.0
 
         if item.promotion_id:
-            promo = db.query(Promotion).filter(Promotion.id == item.promotion_id).first()
-            if promo and promo.status == "Active" and promo.start_date <= now <= promo.end_date:
+            promo = db.query(Promotion).filter(Promotion.workspace_id == ws_id, Promotion.id == item.promotion_id).first()
+            if not promo:
+                raise HTTPException(status_code=404, detail=f"Promotion ID {item.promotion_id} not found.")
+            if promo.status == "Active" and promo.start_date <= now <= promo.end_date:
                 if promo.discount_type == "PERCENT":
                     item_discount = item_total_before_discount * (float(promo.discount_value) / 100.0)
                 else:
@@ -224,6 +228,7 @@ def create_order(
         })
 
     order = Order(
+        workspace_id=ws_id,
         customer_id=customer.id,
         staff_id=current_user.id,
         total_amount=total_amount,
@@ -303,6 +308,7 @@ def update_order_status(
 
                 if product.stock_quantity <= product.reorder_level:
                     db.add(Notification(
+                        workspace_id=ws_id,
                         type="inventory",
                         severity="danger" if product.stock_quantity == 0 else "warning",
                         title=f"Low stock alert: {product.name} ({product.stock_quantity} left)",
@@ -313,6 +319,7 @@ def update_order_status(
                     ))
 
                 db.add(InventoryTransaction(
+                    workspace_id=ws_id,
                     product_id=item.product_id,
                     user_id=current_user.id,
                     type="OUT",
@@ -324,14 +331,16 @@ def update_order_status(
                 ))
                 total_profit += float(item.profit or 0)
 
-            cust = db.query(Customer).filter(Customer.id == order.customer_id).first()
+            cust = db.query(Customer).filter(Customer.workspace_id == ws_id, Customer.id == order.customer_id).first()
             if cust:
                 cust.total_spending = float(cust.total_spending or 0) + float(order.final_amount)
                 cust.total_orders = (cust.total_orders or 0) + 1
                 cust.last_purchase_date = now
                 needs_rfm_recompute = True
 
-            daily = db.query(RevenueDaily).filter(RevenueDaily.date == order_day).first()
+            daily = db.query(RevenueDaily).filter(
+                RevenueDaily.workspace_id == ws_id, RevenueDaily.date == order_day
+            ).first()
             if daily:
                 daily.total_revenue = float(daily.total_revenue or 0) + float(order.final_amount)
                 daily.total_profit = float(daily.total_profit or 0) + total_profit
@@ -339,6 +348,7 @@ def update_order_status(
                 daily.updated_at = now
             else:
                 db.add(RevenueDaily(
+                    workspace_id=ws_id,
                     date=order_day,
                     total_revenue=float(order.final_amount),
                     total_profit=total_profit,
@@ -350,12 +360,13 @@ def update_order_status(
         if new_status == "Refunded" and old_status == "Completed":
             total_profit = 0.0
             for item in order.items:
-                product = db.query(Product).filter(Product.id == item.product_id).first()
+                product = db.query(Product).filter(Product.workspace_id == ws_id, Product.id == item.product_id).first()
                 product.stock_quantity += item.quantity
                 if product.status == "Out of Stock" and product.stock_quantity > 0:
                     product.status = "Active"
 
                 db.add(InventoryTransaction(
+                    workspace_id=ws_id,
                     product_id=item.product_id,
                     user_id=current_user.id,
                     type="IN",
@@ -367,13 +378,15 @@ def update_order_status(
                 ))
                 total_profit += float(item.profit or 0)
 
-            cust = db.query(Customer).filter(Customer.id == order.customer_id).first()
+            cust = db.query(Customer).filter(Customer.workspace_id == ws_id, Customer.id == order.customer_id).first()
             if cust:
                 cust.total_spending = max(0.0, float(cust.total_spending or 0) - float(order.final_amount))
                 cust.total_orders = max(0, (cust.total_orders or 0) - 1)
                 needs_rfm_recompute = True
 
-            daily = db.query(RevenueDaily).filter(RevenueDaily.date == order_day).first()
+            daily = db.query(RevenueDaily).filter(
+                RevenueDaily.workspace_id == ws_id, RevenueDaily.date == order_day
+            ).first()
             if daily:
                 daily.total_revenue = float(daily.total_revenue or 0) - float(order.final_amount)
                 daily.total_profit = float(daily.total_profit or 0) - total_profit
@@ -386,12 +399,13 @@ def update_order_status(
 
         # Closed-Loop: Automatically recompute customer RFM segmentation on Completed / Refunded
         if needs_rfm_recompute:
-            RfmService.recompute_for_customer(db, order.customer_id)
+            RfmService.recompute_for_customer(db, order.customer_id, workspace_id=ws_id)
 
         if new_status == "Cancelled":
             ActivityLogger.log(
                 db=db,
                 user_id=current_user.id,
+                workspace_id=ws_id,
                 action="order.cancelled",
                 subject_type="order",
                 subject_id=order.id,
@@ -402,6 +416,7 @@ def update_order_status(
             ActivityLogger.log(
                 db=db,
                 user_id=current_user.id,
+                workspace_id=ws_id,
                 action="order.refunded",
                 subject_type="order",
                 subject_id=order.id,
@@ -422,7 +437,8 @@ def get_reference_customers(
     current_user: User = Depends(require_permission("orders.view")),
     db: Session = Depends(get_db)
 ):
-    customers = db.query(Customer.id, Customer.name, Customer.phone).order_by(desc(Customer.id)).all()
+    ws_id = require_workspace_id(current_user)
+    customers = db.query(Customer.id, Customer.name, Customer.phone).filter(Customer.workspace_id == ws_id).order_by(desc(Customer.id)).all()
     return [{"id": c.id, "name": c.name, "phone": c.phone} for c in customers]
 
 @router.get("/reference/promotions")
@@ -430,9 +446,10 @@ def get_reference_promotions(
     current_user: User = Depends(require_permission("orders.view")),
     db: Session = Depends(get_db)
 ):
+    ws_id = require_workspace_id(current_user)
     now = datetime.utcnow()
     promos = db.query(Promotion.id, Promotion.name, Promotion.discount_type, Promotion.discount_value)\
-        .filter(Promotion.status == "Active", Promotion.start_date <= now, Promotion.end_date >= now).all()
+        .filter(Promotion.workspace_id == ws_id, Promotion.status == "Active", Promotion.start_date <= now, Promotion.end_date >= now).all()
     return [
         {
             "id": p.id,

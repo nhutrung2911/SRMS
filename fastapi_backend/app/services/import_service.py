@@ -10,6 +10,7 @@ from app.models import (
 )
 from app.services.rfm_service import RfmService
 from app.services.recommendation_engine import RecommendationEngine
+from app.tenant import require_workspace_id, tenant_context
 
 CHANNEL_DISPLAY = {
     "shopee": "Shopee",
@@ -136,8 +137,12 @@ class OmnichannelImportService:
     """Parses Shopee, TikTok Shop, KiotViet, and SRMS Standard Excel/CSV files with True Net Profit analysis."""
 
     @staticmethod
-    def _get_default_fee_percent(db: Session, channel_display: str) -> float:
-        row = db.query(SystemSetting).filter(SystemSetting.key == "workspace").first()
+    def _get_default_fee_percent(db: Session, channel_display: str, workspace_id: int) -> float:
+        row = (
+            db.query(SystemSetting)
+            .filter(SystemSetting.workspace_id == workspace_id, SystemSetting.key == "workspace")
+            .first()
+        )
         if row and isinstance(row.value, dict):
             channels = row.value.get("channels", {})
             cfg = channels.get(channel_display)
@@ -177,7 +182,9 @@ class OmnichannelImportService:
         file_bytes: bytes,
         filename: str,
         channel_preset: str = "shopee",
+        workspace_id: Optional[int] = None,
     ) -> Dict[str, Any]:
+        ws_id = int(workspace_id) if workspace_id is not None else require_workspace_id()
         df = cls._read_dataframe(file_bytes, filename)
         df = df.dropna(how="all")
         if df.empty:
@@ -185,16 +192,21 @@ class OmnichannelImportService:
 
         col_map = cls._map_columns(df)
         channel_name = CHANNEL_DISPLAY.get(channel_preset.lower(), "Shopee")
-        default_fee_pct = cls._get_default_fee_percent(db, channel_name)
+        with tenant_context(ws_id):
+            default_fee_pct = cls._get_default_fee_percent(db, channel_name, ws_id)
 
-        # Preload catalog SKUs & existing external order codes
-        products_by_sku = {
-            p.sku.strip().upper(): p for p in db.query(Product).all() if p.sku
-        }
-        existing_codes = {
-            r[0] for r in db.query(Order.external_order_code)
-            .filter(Order.external_order_code.isnot(None)).all()
-        }
+            # Preload catalog SKUs & existing external order codes scoped strictly to workspace
+            products_by_sku = {
+                p.sku.strip().upper(): p
+                for p in db.query(Product).filter(Product.workspace_id == ws_id).all()
+                if p.sku
+            }
+            existing_codes = {
+                r[0]
+                for r in db.query(Order.external_order_code)
+                .filter(Order.workspace_id == ws_id, Order.external_order_code.isnot(None))
+                .all()
+            }
 
         grouped_orders: Dict[str, Dict[str, Any]] = {}
         error_rows = 0
@@ -365,7 +377,8 @@ class OmnichannelImportService:
         channel_preset: str,
         current_user: User,
     ) -> Dict[str, Any]:
-        parsed = cls.parse_file(db, file_bytes, filename, channel_preset)
+        ws_id = int(current_user.workspace_id or 1)
+        parsed = cls.parse_file(db, file_bytes, filename, channel_preset, workspace_id=ws_id)
         summary = parsed["summary"]
         parsed_orders = parsed["parsed_orders"]
 
@@ -375,9 +388,9 @@ class OmnichannelImportService:
             db.add(default_cat)
             db.flush()
 
-        products_by_sku = {p.sku.strip().upper(): p for p in db.query(Product).all() if p.sku}
-        customers_by_phone = {c.phone.strip(): c for c in db.query(Customer).all() if c.phone}
-        customers_by_name = {c.name.strip().lower(): c for c in db.query(Customer).all() if c.name}
+        products_by_sku = {p.sku.strip().upper(): p for p in db.query(Product).filter(Product.workspace_id == ws_id).all() if p.sku}
+        customers_by_phone = {c.phone.strip(): c for c in db.query(Customer).filter(Customer.workspace_id == ws_id).all() if c.phone}
+        customers_by_name = {c.name.strip().lower(): c for c in db.query(Customer).filter(Customer.workspace_id == ws_id).all() if c.name}
 
         now = datetime.utcnow()
         imported_count = 0
@@ -396,6 +409,7 @@ class OmnichannelImportService:
                 cust = customers_by_name.get(o_data["customer_name"].lower())
             if not cust:
                 cust = Customer(
+                    workspace_id=ws_id,
                     name=o_data["customer_name"],
                     phone=o_data["customer_phone"],
                     total_spending=0,
@@ -411,6 +425,7 @@ class OmnichannelImportService:
                 created_customers += 1
 
             order = Order(
+                workspace_id=ws_id,
                 customer_id=cust.id,
                 staff_id=current_user.id,
                 channel=o_data["channel"],
@@ -435,6 +450,7 @@ class OmnichannelImportService:
                 prod = products_by_sku.get(sku)
                 if not prod:
                     prod = Product(
+                        workspace_id=ws_id,
                         category_id=default_cat.id,
                         name=it["product_name"],
                         sku=sku,
@@ -466,6 +482,7 @@ class OmnichannelImportService:
                 if order.status == "Completed":
                     prod.stock_quantity = max(0, int(prod.stock_quantity or 0) - it["quantity"])
                     db.add(InventoryTransaction(
+                        workspace_id=ws_id,
                         product_id=prod.id,
                         user_id=current_user.id,
                         type="OUT",
@@ -492,7 +509,9 @@ class OmnichannelImportService:
                     cust.last_purchase_date = o_data["order_date"]
 
                 ord_day = o_data["order_date"].date()
-                daily = db.query(RevenueDaily).filter(RevenueDaily.date == ord_day).first()
+                daily = db.query(RevenueDaily).filter(
+                    RevenueDaily.workspace_id == ws_id, RevenueDaily.date == ord_day
+                ).first()
                 if daily:
                     daily.total_revenue = float(daily.total_revenue or 0) + float(order.final_amount)
                     daily.total_profit = float(daily.total_profit or 0) + float(order.net_profit)
@@ -500,6 +519,7 @@ class OmnichannelImportService:
                     daily.updated_at = now
                 else:
                     db.add(RevenueDaily(
+                        workspace_id=ws_id,
                         date=ord_day,
                         total_revenue=float(order.final_amount),
                         total_profit=float(order.net_profit),
@@ -511,6 +531,7 @@ class OmnichannelImportService:
             imported_count += 1
 
         batch = ImportBatch(
+            workspace_id=ws_id,
             user_id=current_user.id,
             channel=summary["channel"],
             filename=filename,
@@ -527,6 +548,7 @@ class OmnichannelImportService:
 
         if summary["loss_making_orders"] > 0:
             db.add(Notification(
+                workspace_id=ws_id,
                 type="order",
                 severity="danger",
                 title=f"Detected {summary['loss_making_orders']} negative-margin {summary['channel']} order(s) after fees",
@@ -538,10 +560,10 @@ class OmnichannelImportService:
         db.commit()
         db.refresh(batch)
 
-        # Trigger closed-loop RFM & AI engine refresh
+        # Trigger closed-loop RFM & AI engine refresh scoped strictly to this workspace
         if imported_count > 0:
-            RfmService.recompute_all(db)
-            RecommendationEngine.generate_recommendations(db)
+            RfmService.recompute_all(db, workspace_id=ws_id)
+            RecommendationEngine.generate_recommendations(db, workspace_id=ws_id)
 
         return {
             "message": f"Imported {imported_count} orders from {summary['channel']} successfully.",

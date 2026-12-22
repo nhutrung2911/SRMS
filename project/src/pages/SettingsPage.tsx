@@ -69,8 +69,10 @@ interface WorkspaceSettings {
     template: string;
   };
   integrations: {
-    geminiApiKey: string;
-    telegramBotToken: string;
+    geminiApiKeyConfigured?: boolean;
+    telegramBotTokenConfigured?: boolean;
+    geminiApiKey?: string;
+    telegramBotToken?: string;
     telegramChatId: string;
   };
 }
@@ -115,6 +117,8 @@ const FALLBACK_SETTINGS: WorkspaceSettings = {
     template: 'compact2',
   },
   integrations: {
+    geminiApiKeyConfigured: false,
+    telegramBotTokenConfigured: false,
     geminiApiKey: '',
     telegramBotToken: '',
     telegramChatId: '',
@@ -231,7 +235,15 @@ export function SettingsPage({ navigate, addToast }: Partial<PageProps>) {
           setSettings(res.data.settings);
           setGeneralForm(res.data.settings.general);
           if (res.data.settings.payment) setPaymentForm(res.data.settings.payment);
-          if (res.data.settings.integrations) setIntegrationsForm(res.data.settings.integrations);
+          if (res.data.settings.integrations) {
+            setIntegrationsForm({
+              geminiApiKeyConfigured: Boolean(res.data.settings.integrations.geminiApiKeyConfigured),
+              telegramBotTokenConfigured: Boolean(res.data.settings.integrations.telegramBotTokenConfigured),
+              geminiApiKey: '',
+              telegramBotToken: '',
+              telegramChatId: res.data.settings.integrations.telegramChatId || '',
+            });
+          }
         }
         if (res.data.telemetry) {
           setTelemetry(res.data.telemetry);
@@ -1293,27 +1305,47 @@ export function SettingsPage({ navigate, addToast }: Partial<PageProps>) {
               />
               <div className="space-y-3">
                 <div>
-                  <label className={labelClass}>Google Gemini API Key (Optional)</label>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="text-xs font-medium text-ink-700">Google Gemini API Key (Optional)</label>
+                    {integrationsForm.geminiApiKeyConfigured && (
+                      <Badge variant="success" dot>{isVi ? 'Đã cấu hình' : 'Configured'}</Badge>
+                    )}
+                  </div>
                   <input
                     type="password"
-                    value={integrationsForm.geminiApiKey}
+                    value={integrationsForm.geminiApiKey || ''}
                     onChange={(e) => setIntegrationsForm((p) => ({ ...p, geminiApiKey: e.target.value }))}
                     className={inputClass}
                     placeholder={
-                      isVi
+                      integrationsForm.geminiApiKeyConfigured
+                        ? isVi
+                          ? 'Đã lưu an toàn — nhập khoá mới để thay thế'
+                          : 'Stored securely — enter new key to replace'
+                        : isVi
                         ? 'Để trống nếu dùng bộ phân tích SQL nội bộ'
                         : 'Leave blank to use built-in SQL Ledger Engine'
                     }
                   />
                 </div>
                 <div>
-                  <label className={labelClass}>Telegram Bot Token</label>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="text-xs font-medium text-ink-700">Telegram Bot Token</label>
+                    {integrationsForm.telegramBotTokenConfigured && (
+                      <Badge variant="success" dot>{isVi ? 'Đã cấu hình' : 'Configured'}</Badge>
+                    )}
+                  </div>
                   <input
                     type="password"
-                    value={integrationsForm.telegramBotToken}
+                    value={integrationsForm.telegramBotToken || ''}
                     onChange={(e) => setIntegrationsForm((p) => ({ ...p, telegramBotToken: e.target.value }))}
                     className={inputClass}
-                    placeholder="123456:ABC-DEF..."
+                    placeholder={
+                      integrationsForm.telegramBotTokenConfigured
+                        ? isVi
+                          ? 'Đã lưu an toàn — nhập token mới để thay thế'
+                          : 'Stored securely — enter new token to replace'
+                        : '123456:ABC-DEF...'
+                    }
                   />
                 </div>
                 <div>

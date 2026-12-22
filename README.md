@@ -62,8 +62,8 @@ Projects 7-day, 30-day, and next-month sales velocity using Simple Moving Averag
 Clusters customers algorithmically via RFM scoring into *Champions, Loyal, Potential Loyalists, Recent, At Risk,* and *Lost* segments, with full order history timelines and VIP tracking.
 
 ### 🛍️ Multi-Tenant SaaS & ACID Order Lifecycle
-* **Workspace Isolation:** Every registered store (via email/password or Gmail OAuth) receives a completely isolated multi-tenant workspace (`workspace_id` scoped across all queries).
-* **ACID Orders & Inventory Velocity:** Full `Pending → Completed → Refunded / Cancelled` lifecycle with atomic inventory deduction/restoration, run-out horizon alerts, and immutable audit logs.
+* **Workspace Isolation (Fail-Closed):** Every registered store (via email/password or Gmail OAuth) receives a strictly isolated multi-tenant workspace. All 15 tenant-scoped tables (`users`, `suppliers`, `products`, `customers`, `customer_segments`, `orders`, `promotions`, `recommendations`, `activity_logs`, `notifications`, `import_batches`, `inventory_transactions`, `price_history`, `revenue_daily`, `system_settings`) carry `workspace_id` (`NOT NULL`, indexed FK → `workspaces.id`), with composite primary keys on `revenue_daily(workspace_id, date)` and `system_settings(workspace_id, key)`. `categories` and `brands` are shared global taxonomies, while child tables (`order_details`, `payments`, `product_images`, `promotion_products`) inherit isolation via their tenant-scoped parent. A centralized SQLAlchemy ORM guard (`app/tenant.py`) enforces `workspace_id` on every `SELECT`/`UPDATE`/`DELETE` (refusing unscoped queries fail-closed with `TenantContextMissingError`) and auto-assigns/validates `workspace_id` on `INSERT`.
+* **ACID Orders & Inventory Velocity:** Full `Pending → Completed → Refunded / Cancelled` lifecycle with atomic inventory deduction/restoration, workspace-scoped `revenue_daily` aggregation (including past-date refund reversal), run-out horizon alerts, and immutable audit logs.
 
 ### 🌐 10-Language Global Localization & Account Preferences
 Instant zero-reload interface switching across **10 global & APAC languages** (`English`, `Tiếng Việt`, `简体中文`, `日本語`, `한국어`, `ภาษาไทย`, `Bahasa Indonesia`, `Français`, `Español`, `Deutsch`) with crisp inline SVG national flags, configurable financial number notation (Compact vs. Full Accounting), and full user profile/avatar management.
@@ -126,9 +126,10 @@ SRMS supports 3 seamless ways to get started on `/login`:
 
 ## Security Hardening
 
-* **Rate Limiting Middleware:** Sliding-window per-IP rate limiting across `auth` (`20 req/min`), `ai` (`30 req/min`), and `api` (`180 req/min`) buckets.
-* **OWASP Security Headers:** `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy`, and `Strict-Transport-Security` (in production).
-* **Production Guardrails:** Interactive API docs are automatically disabled in production mode, and unhandled exceptions return sanitized `500` responses without leaking internal stack traces.
+* **Fail-Closed Multi-Tenant ORM Guard:** SQLAlchemy `do_orm_execute` + `before_flush` listeners (`app/tenant.py`) inject tenant `WHERE` predicates and `with_loader_criteria` on every tenant-scoped table, block unscoped queries, and prevent cross-tenant inserts. Verified by automated two-workspace `pytest` isolation tests (Workspace A never sees Workspace B on any `GET`, and cross-tenant write/update/delete by ID returns `404`).
+* **Workspace Secret Hygiene & Copilot Isolation:** `GET /api/settings` never returns `geminiApiKey` or `telegramBotToken` (only boolean `*Configured` flags), logs every settings change to `activity_logs`, and Copilot uses strictly the calling workspace's context and Gemini API key sent via the `x-goog-api-key` header (never in URL query parameters).
+* **Rate Limiting Middleware:** Sliding-window per-IP rate limiting with trusted reverse-proxy hop resolution (`TRUSTED_PROXY_HOPS` / `TRUSTED_PROXIES`) and periodic stale-bucket cleanup.
+* **OWASP Security Headers & Startup Fail-Fast:** `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy`, and `Strict-Transport-Security` (in production). Production mode (`APP_ENV=production`) disables Swagger/OpenAPI docs and refuses to start if `SECRET_KEY` is missing, weak (`< 32` chars), or left as the dev default.
 
 ---
 
@@ -172,8 +173,8 @@ npm run dev
 ### 4. Automated Verification Tests
 ```bash
 cd fastapi_backend
-.\.venv\Scripts\python.exe test_google_auth.py
-.\.venv\Scripts\python.exe test_security.py
+# Isolated SQLite test DB (never touches production/local MySQL)
+.\.venv\Scripts\python.exe -m pytest -v tests
 ```
 
 ### 5. Default Seeded Demo Accounts
@@ -223,7 +224,7 @@ SRMS/
 - **BR02 — True Net Profit Waterfall:** `Net Profit = Final Amount - COGS - Platform Fee - Seller Shipping Fee - Affiliate Fee`.
 - **BR03 — Atomicity & Stock Deduction:** Order completion and refunds execute inside atomic database transactions with `inventory_transactions` audit records.
 - **BR04 — Price Floor Enforcement:** Selling prices cannot drop below unit cost (`current_price >= cost_price`), enforced on both manual edits and AI recommendation execution.
-- **BR05 — Multi-Tenant Isolation:** Every business record is strictly scoped by `workspace_id` derived from the authenticated JWT.
+- **BR05 — Multi-Tenant Isolation:** All 15 tenant-scoped tables enforce `workspace_id` (`NOT NULL`, FK, indexed) with a centralized fail-closed SQLAlchemy guard (`app/tenant.py`), composite keys on `revenue_daily(workspace_id, date)` and `system_settings(workspace_id, key)`, and automated cross-tenant `pytest` coverage (37/37 passing).
 - **BR06 — Defensive Growth Calculation:** Trend calculations guard against zero-division (`previous > 0`), returning `null` (`N/A`) when historical baseline data is absent.
 
 ---

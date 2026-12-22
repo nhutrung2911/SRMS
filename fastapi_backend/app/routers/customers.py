@@ -8,6 +8,7 @@ from app.models import Customer, CustomerSegment, Order, OrderDetail, User
 from app.permissions import require_permission
 from app.schemas import CustomerCreateRequest, CustomerUpdateRequest
 from app.services.activity_logger import ActivityLogger
+from app.tenant import require_workspace_id
 
 router = APIRouter(prefix="/api/customers", tags=["Customers"])
 
@@ -48,23 +49,29 @@ def get_customer_detail(
             "items_count": item_count
         })
 
-    # Spending trend by month
-    trend_rows = db.query(
-        func.date_format(Order.order_date, "%Y-%m").label("period_month"),
-        func.sum(Order.final_amount).label("revenue"),
-        func.count(Order.id).label("order_count")
-    ).filter(Order.customer_id == customer_id, Order.status == "Completed")\
-     .group_by("period_month").order_by("period_month").all()
+    # Spending trend by month (dialect-portable across MySQL & SQLite)
+    completed_orders = db.query(Order.order_date, Order.final_amount).filter(
+        Order.workspace_id == ws_id, Order.customer_id == customer_id, Order.status == "Completed"
+    ).all()
+    month_map: dict[str, list] = {}
+    for odt, famt in completed_orders:
+        if not odt:
+            continue
+        ym = odt.strftime("%Y-%m")
+        if ym not in month_map:
+            month_map[ym] = [0.0, 0]
+        month_map[ym][0] += float(famt or 0)
+        month_map[ym][1] += 1
 
     trend_data = []
-    for tr in trend_rows:
-        dt = datetime.strptime(tr[0], "%Y-%m")
-        rev = float(tr[1])
+    for ym in sorted(month_map.keys()):
+        dt = datetime.strptime(ym, "%Y-%m")
+        rev = month_map[ym][0]
         trend_data.append({
             "label": dt.strftime("%b %y"),
             "revenue": rev,
             "profit": round(rev * 0.25),
-            "orders": int(tr[2])
+            "orders": int(month_map[ym][1])
         })
 
     segment_name = seg.segment_name if seg else "Recent"
@@ -111,9 +118,10 @@ def create_customer(
     current_user: User = Depends(require_permission("customer.create")),
     db: Session = Depends(get_db)
 ):
+    ws_id = require_workspace_id(current_user)
     email = payload.email.strip() if payload.email and payload.email.strip() else None
     if email:
-        existing = db.query(Customer).filter(Customer.email == email).first()
+        existing = db.query(Customer).filter(Customer.workspace_id == ws_id, Customer.email == email).first()
         if existing:
             raise HTTPException(status_code=422, detail="Email already registered")
 
@@ -121,6 +129,7 @@ def create_customer(
     address = payload.address.strip() if payload.address and payload.address.strip() else None
 
     c = Customer(
+        workspace_id=ws_id,
         name=payload.name.strip(),
         email=email,
         phone=phone,
@@ -136,6 +145,7 @@ def create_customer(
 
     # Initialize default segment
     seg = CustomerSegment(
+        workspace_id=ws_id,
         customer_id=c.id,
         r_score=5,
         f_score=1,

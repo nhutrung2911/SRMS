@@ -1,4 +1,3 @@
-import os
 from datetime import datetime, timedelta
 from typing import Dict, Any, Optional
 import httpx
@@ -14,6 +13,7 @@ from app.models import (
     Recommendation,
     SystemSetting,
 )
+from app.tenant import tenant_context
 
 
 def _vnd(v: float) -> str:
@@ -22,126 +22,171 @@ def _vnd(v: float) -> str:
 
 class CopilotService:
     """
-    Revenue Analyst Copilot for SRMS:
-    - Extracts live verified operational telemetry from MySQL.
-    - Uses Google Gemini API if configured in .env or Workspace Settings.
-    - Falls back seamlessly to a deterministic SQL Ledger Analytics Engine (0 cost, works offline).
+    Tenant-isolated Revenue Analyst Copilot for SRMS:
+    - Extracts live operational telemetry strictly for the given workspace_id.
+    - Uses ONLY that workspace's Gemini API key (sent via x-goog-api-key header, never URL query).
+    - Falls back cleanly to deterministic SQL ledger analytics when no workspace key is set.
     """
 
     @staticmethod
-    def _get_gemini_key(db: Session) -> Optional[str]:
-        row = db.query(SystemSetting).filter(SystemSetting.key == "workspace").first()
+    def _get_workspace_gemini_key(db: Session, workspace_id: int) -> Optional[str]:
+        row = (
+            db.query(SystemSetting)
+            .filter(SystemSetting.workspace_id == workspace_id, SystemSetting.key == "workspace")
+            .first()
+        )
         if row and isinstance(row.value, dict):
             key = (row.value.get("integrations") or {}).get("geminiApiKey", "").strip()
             if key:
                 return key
-        env_key = os.getenv("GEMINI_API_KEY", "").strip()
-        return env_key or None
+        return None
 
     @staticmethod
-    def _collect_live_context(db: Session) -> Dict[str, Any]:
+    def _collect_live_context(db: Session, workspace_id: int) -> Dict[str, Any]:
         now = datetime.utcnow()
         thirty_days_ago = now - timedelta(days=30)
 
-        ord_stats = (
-            db.query(
-                func.count(Order.id),
-                func.coalesce(func.sum(Order.total_amount), 0),
-                func.coalesce(func.sum(Order.discount_amount), 0),
-                func.coalesce(func.sum(Order.final_amount), 0),
-                func.coalesce(func.sum(Order.platform_fee + Order.shipping_fee_seller + Order.affiliate_fee), 0),
+        with tenant_context(workspace_id):
+            ord_stats = (
+                db.query(
+                    func.count(Order.id),
+                    func.coalesce(func.sum(Order.total_amount), 0),
+                    func.coalesce(func.sum(Order.discount_amount), 0),
+                    func.coalesce(func.sum(Order.final_amount), 0),
+                    func.coalesce(func.sum(Order.platform_fee + Order.shipping_fee_seller + Order.affiliate_fee), 0),
+                )
+                .filter(Order.workspace_id == workspace_id, Order.status == "Completed")
+                .first()
             )
-            .filter(Order.status == "Completed")
-            .first()
-        )
 
-        total_cogs = float(
-            db.query(func.coalesce(func.sum(OrderDetail.cost_price * OrderDetail.quantity), 0))
-            .join(Order, OrderDetail.order_id == Order.id)
-            .filter(Order.status == "Completed")
-            .scalar()
-            or 0
-        )
-
-        total_orders = int(ord_stats[0] or 0)
-        gross_rev = float(ord_stats[1] or 0)
-        total_disc = float(ord_stats[2] or 0)
-        net_rev = float(ord_stats[3] or 0)
-        total_fees = float(ord_stats[4] or 0)
-        true_net_profit = net_rev - total_cogs - total_fees
-        net_margin = round((true_net_profit / net_rev) * 100, 1) if net_rev > 0 else 0.0
-
-        ch_rows = (
-            db.query(
-                func.coalesce(Order.channel, "POS"),
-                func.count(Order.id),
-                func.coalesce(func.sum(Order.final_amount), 0),
-                func.coalesce(func.sum(Order.platform_fee + Order.shipping_fee_seller + Order.affiliate_fee), 0),
+            total_cogs = float(
+                db.query(func.coalesce(func.sum(OrderDetail.cost_price * OrderDetail.quantity), 0))
+                .join(Order, OrderDetail.order_id == Order.id)
+                .filter(Order.workspace_id == workspace_id, Order.status == "Completed")
+                .scalar()
+                or 0
             )
-            .filter(Order.status == "Completed")
-            .group_by(func.coalesce(Order.channel, "POS"))
-            .all()
-        )
-        channels = [
-            {"channel": r[0], "orders": int(r[1]), "revenue": float(r[2]), "fees": float(r[3])}
-            for r in ch_rows
-        ]
 
-        loss_orders = (
-            db.query(Order)
-            .filter(Order.status == "Completed", Order.net_profit.isnot(None), Order.net_profit < 0)
-            .order_by(Order.net_profit.asc())
-            .limit(5)
-            .all()
-        )
+            total_orders = int(ord_stats[0] or 0)
+            gross_rev = float(ord_stats[1] or 0)
+            total_disc = float(ord_stats[2] or 0)
+            net_rev = float(ord_stats[3] or 0)
+            total_fees = float(ord_stats[4] or 0)
+            true_net_profit = net_rev - total_cogs - total_fees
+            net_margin = round((true_net_profit / net_rev) * 100, 1) if net_rev > 0 else 0.0
 
-        top_prods = (
-            db.query(
-                Product.name,
-                Product.sku,
-                func.sum(OrderDetail.total).label("rev"),
-                func.sum(OrderDetail.profit).label("prof"),
+            ch_rows = (
+                db.query(
+                    func.coalesce(Order.channel, "POS"),
+                    func.count(Order.id),
+                    func.coalesce(func.sum(Order.final_amount), 0),
+                    func.coalesce(func.sum(Order.platform_fee + Order.shipping_fee_seller + Order.affiliate_fee), 0),
+                )
+                .filter(Order.workspace_id == workspace_id, Order.status == "Completed")
+                .group_by(func.coalesce(Order.channel, "POS"))
+                .all()
             )
-            .join(OrderDetail, OrderDetail.product_id == Product.id)
-            .join(Order, OrderDetail.order_id == Order.id)
-            .filter(Order.status == "Completed")
-            .group_by(Product.id, Product.name, Product.sku)
-            .order_by(desc("rev"))
-            .limit(5)
-            .all()
-        )
+            channels = [
+                {"channel": r[0], "orders": int(r[1]), "revenue": float(r[2]), "fees": float(r[3])}
+                for r in ch_rows
+            ]
 
-        low_stock = (
-            db.query(Product)
-            .filter(Product.status == "Active", Product.stock_quantity <= Product.reorder_level)
-            .order_by(Product.stock_quantity.asc())
-            .limit(5)
-            .all()
-        )
+            loss_orders = (
+                db.query(Order)
+                .filter(
+                    Order.workspace_id == workspace_id,
+                    Order.status == "Completed",
+                    Order.net_profit.isnot(None),
+                    Order.net_profit < 0,
+                )
+                .order_by(Order.net_profit.asc())
+                .limit(5)
+                .all()
+            )
 
-        sold_30_map = dict(
-            db.query(OrderDetail.product_id, func.sum(OrderDetail.quantity))
-            .join(Order, OrderDetail.order_id == Order.id)
-            .filter(Order.status == "Completed", Order.order_date >= thirty_days_ago)
-            .group_by(OrderDetail.product_id)
-            .all()
-        )
-        dead_stock = sorted(
-            [p for p in db.query(Product).filter(Product.stock_quantity >= 150).all() if float(sold_30_map.get(p.id, 0)) <= 6],
-            key=lambda x: x.stock_quantity,
-            reverse=True,
-        )[:5]
+            top_prods = (
+                db.query(
+                    Product.name,
+                    Product.sku,
+                    func.sum(OrderDetail.total).label("rev"),
+                    func.sum(OrderDetail.profit).label("prof"),
+                )
+                .join(OrderDetail, OrderDetail.product_id == Product.id)
+                .join(Order, OrderDetail.order_id == Order.id)
+                .filter(
+                    Product.workspace_id == workspace_id,
+                    Order.workspace_id == workspace_id,
+                    Order.status == "Completed",
+                )
+                .group_by(Product.id, Product.name, Product.sku)
+                .order_by(desc("rev"))
+                .limit(5)
+                .all()
+            )
 
-        seg_counts = dict(
-            db.query(CustomerSegment.segment_name, func.count(CustomerSegment.id))
-            .group_by(CustomerSegment.segment_name)
-            .all()
-        )
-        vip_count = db.query(func.count(CustomerSegment.id)).filter(CustomerSegment.is_vip == True).scalar() or 0
-        total_customers = db.query(func.count(Customer.id)).scalar() or 0
+            low_stock = (
+                db.query(Product)
+                .filter(
+                    Product.workspace_id == workspace_id,
+                    Product.status == "Active",
+                    Product.stock_quantity <= Product.reorder_level,
+                )
+                .order_by(Product.stock_quantity.asc())
+                .limit(5)
+                .all()
+            )
 
-        pending_recs = db.query(Recommendation).filter(Recommendation.status == "Pending").limit(5).all()
-        active_promos = db.query(Promotion).filter(Promotion.status == "Active").limit(5).all()
+            sold_30_map = dict(
+                db.query(OrderDetail.product_id, func.sum(OrderDetail.quantity))
+                .join(Order, OrderDetail.order_id == Order.id)
+                .filter(
+                    Order.workspace_id == workspace_id,
+                    Order.status == "Completed",
+                    Order.order_date >= thirty_days_ago,
+                )
+                .group_by(OrderDetail.product_id)
+                .all()
+            )
+            dead_stock = sorted(
+                [
+                    p
+                    for p in db.query(Product)
+                    .filter(Product.workspace_id == workspace_id, Product.stock_quantity >= 150)
+                    .all()
+                    if float(sold_30_map.get(p.id, 0)) <= 6
+                ],
+                key=lambda x: x.stock_quantity,
+                reverse=True,
+            )[:5]
+
+            seg_counts = dict(
+                db.query(CustomerSegment.segment_name, func.count(CustomerSegment.id))
+                .filter(CustomerSegment.workspace_id == workspace_id)
+                .group_by(CustomerSegment.segment_name)
+                .all()
+            )
+            vip_count = (
+                db.query(func.count(CustomerSegment.id))
+                .filter(CustomerSegment.workspace_id == workspace_id, CustomerSegment.is_vip == True)
+                .scalar()
+                or 0
+            )
+            total_customers = (
+                db.query(func.count(Customer.id)).filter(Customer.workspace_id == workspace_id).scalar() or 0
+            )
+
+            pending_recs = (
+                db.query(Recommendation)
+                .filter(Recommendation.workspace_id == workspace_id, Recommendation.status == "Pending")
+                .limit(5)
+                .all()
+            )
+            active_promos = (
+                db.query(Promotion)
+                .filter(Promotion.workspace_id == workspace_id, Promotion.status == "Active")
+                .limit(5)
+                .all()
+            )
 
         return {
             "total_orders": total_orders,
@@ -270,9 +315,11 @@ class CopilotService:
         }
 
     @classmethod
-    def chat(cls, db: Session, question: str, language: str = "en") -> Dict[str, Any]:
-        ctx = cls._collect_live_context(db)
-        gemini_key = cls._get_gemini_key(db)
+    def chat(cls, db: Session, question: str, workspace_id: int, language: str = "en") -> Dict[str, Any]:
+        ctx = cls._collect_live_context(db, workspace_id=workspace_id)
+        with tenant_context(workspace_id):
+            gemini_key = cls._get_workspace_gemini_key(db, workspace_id=workspace_id)
+
         lang_names = {
             "en": "English",
             "vi": "Vietnamese (Tiếng Việt)",
@@ -294,13 +341,14 @@ class CopilotService:
                     f"Respond concisely in {target_lang} (at most 6-8 bullet lines) strictly grounded in the live workspace data below. Never invent numbers.\n"
                     f"LIVE WORKSPACE LEDGER:\n{ctx}"
                 )
-                url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={gemini_key}"
+                url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
+                headers = {"x-goog-api-key": gemini_key, "Content-Type": "application/json"}
                 payload = {
                     "contents": [{"parts": [{"text": f"{system_prompt}\n\nMerchant question: {question}"}]}],
                     "generationConfig": {"temperature": 0.3, "maxOutputTokens": 600},
                 }
                 with httpx.Client(timeout=12.0) as client:
-                    resp = client.post(url, json=payload)
+                    resp = client.post(url, headers=headers, json=payload)
                     if resp.status_code == 200:
                         data = resp.json()
                         text_out = data["candidates"][0]["content"]["parts"][0]["text"]

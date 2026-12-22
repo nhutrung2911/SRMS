@@ -9,6 +9,7 @@ from app.models import ImportBatch, User
 from app.permissions import require_permission
 from app.services.import_service import OmnichannelImportService
 from app.services.activity_logger import ActivityLogger
+from app.tenant import require_workspace_id
 
 router = APIRouter(prefix="/api/imports", tags=["Omnichannel Imports"])
 
@@ -37,7 +38,8 @@ async def preview_import(
     if len(data) > settings.MAX_UPLOAD_BYTES:
         raise HTTPException(status_code=413, detail=f"File exceeds maximum allowed size ({settings.MAX_UPLOAD_BYTES // (1024 * 1024)} MB).")
     try:
-        parsed = OmnichannelImportService.parse_file(db, data, file.filename, channel)
+        ws_id = require_workspace_id(current_user)
+        parsed = OmnichannelImportService.parse_file(db, data, file.filename, channel, workspace_id=ws_id)
         return {"summary": parsed["summary"], "preview": parsed["preview"]}
     except Exception as exc:
         raise HTTPException(status_code=422, detail=f"Could not parse file: {str(exc)}")
@@ -81,7 +83,14 @@ def get_import_history(
     current_user: User = Depends(require_permission("orders.import")),
     db: Session = Depends(get_db),
 ):
-    batches = db.query(ImportBatch).order_by(desc(ImportBatch.created_at), desc(ImportBatch.id)).limit(20).all()
+    ws_id = require_workspace_id(current_user)
+    batches = (
+        db.query(ImportBatch)
+        .filter(ImportBatch.workspace_id == ws_id)
+        .order_by(desc(ImportBatch.created_at), desc(ImportBatch.id))
+        .limit(20)
+        .all()
+    )
     return [
         {
             "id": b.id,

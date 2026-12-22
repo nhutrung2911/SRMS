@@ -9,6 +9,7 @@ from app.models import User, Role
 from app.auth import get_password_hash
 from app.permissions import require_permission
 from app.services.activity_logger import ActivityLogger
+from app.tenant import unscoped_tenant_context
 
 router = APIRouter(prefix="/api/users", tags=["Users"])
 
@@ -65,8 +66,9 @@ def create_user(
     if not payload.name.strip() or not email_clean:
         raise HTTPException(status_code=422, detail="Name and email are required.")
 
-    if db.query(User).filter(User.email == email_clean).first():
-        raise HTTPException(status_code=422, detail="Email is already registered.")
+    with unscoped_tenant_context():
+        if db.query(User).filter(User.email == email_clean).first():
+            raise HTTPException(status_code=422, detail="Email is already registered.")
 
     role_obj = db.query(Role).filter(Role.name == payload.role.lower()).first()
     if not role_obj:

@@ -7,6 +7,7 @@ from app.database import get_db
 from app.models import Product, Order, OrderDetail, InventoryTransaction, Recommendation, Category, User
 from app.permissions import require_permission
 from app.schemas import InventoryAdjustRequest
+from app.tenant import require_workspace_id
 
 router = APIRouter(prefix="/api/inventory", tags=["Inventory"])
 
@@ -162,7 +163,8 @@ def adjust_inventory(
     current_user: User = Depends(require_permission("inventory.adjust")),
     db: Session = Depends(get_db)
 ):
-    product = db.query(Product).filter(Product.id == product_id).first()
+    ws_id = require_workspace_id(current_user)
+    product = db.query(Product).filter(Product.workspace_id == ws_id, Product.id == product_id).first()
     if not product:
         raise HTTPException(status_code=404, detail="Product not found")
 
@@ -182,6 +184,7 @@ def adjust_inventory(
         raise HTTPException(status_code=422, detail="Invalid adjustment type")
 
     it = InventoryTransaction(
+        workspace_id=ws_id,
         product_id=product.id,
         user_id=current_user.id,
         type=adj_type,

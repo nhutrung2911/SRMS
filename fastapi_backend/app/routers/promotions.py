@@ -8,6 +8,7 @@ from app.models import Promotion, PromotionProduct, Product, Category, Brand, Or
 from app.permissions import require_permission
 from app.schemas import PromotionCreateRequest, PromotionUpdateRequest
 from app.services.activity_logger import ActivityLogger
+from app.tenant import require_workspace_id
 
 router = APIRouter(prefix="/api/promotions", tags=["Promotions"])
 
@@ -288,10 +289,18 @@ def create_promotion(
     current_user: User = Depends(require_permission("promotions.manage")),
     db: Session = Depends(get_db)
 ):
+    ws_id = require_workspace_id(current_user)
     start_dt = datetime.fromisoformat(payload.start_date.replace("Z", "+00:00")).replace(tzinfo=None)
     end_dt = datetime.fromisoformat(payload.end_date.replace("Z", "+00:00")).replace(tzinfo=None)
 
+    if payload.product_ids:
+        unique_pids = set(payload.product_ids)
+        owned_cnt = db.query(Product).filter(Product.workspace_id == ws_id, Product.id.in_(unique_pids)).count()
+        if owned_cnt != len(unique_pids):
+            raise HTTPException(status_code=404, detail="One or more products not found.")
+
     promo = Promotion(
+        workspace_id=ws_id,
         name=payload.name,
         discount_type=payload.discount_type,
         discount_value=payload.discount_value,
@@ -354,6 +363,16 @@ def update_promotion(
     promo.updated_at = datetime.utcnow()
     db.commit()
 
+    ActivityLogger.log(
+        db=db,
+        user_id=current_user.id,
+        action="promotion.updated",
+        subject_type="promotion",
+        subject_id=promo.id,
+        description=f"Updated promotion '{promo.name}'",
+        metadata={"status": promo.status, "discount_value": float(promo.discount_value)},
+    )
+
     return {"message": "Promotion updated successfully"}
 
 @router.delete("/{promo_id}")
@@ -365,6 +384,18 @@ def delete_promotion(
     promo = db.query(Promotion).filter(Promotion.id == promo_id).first()
     if not promo:
         raise HTTPException(status_code=404, detail="Promotion not found")
+    promo_name = promo.name
+    db.query(PromotionProduct).filter(PromotionProduct.promotion_id == promo.id).delete(synchronize_session=False)
     db.delete(promo)
     db.commit()
+
+    ActivityLogger.log(
+        db=db,
+        user_id=current_user.id,
+        action="promotion.deleted",
+        subject_type="promotion",
+        subject_id=promo_id,
+        description=f"Deleted promotion '{promo_name}'",
+        metadata={},
+    )
     return {"message": "Promotion deleted successfully"}

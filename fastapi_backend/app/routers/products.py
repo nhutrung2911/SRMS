@@ -9,6 +9,7 @@ from app.models import (
     InventoryTransaction, Order, OrderDetail, Recommendation, User
 )
 from app.permissions import require_permission
+from app.tenant import require_workspace_id
 
 router = APIRouter(prefix="/api", tags=["Products"])
 
@@ -213,19 +214,27 @@ def create_product(
     current_user: User = Depends(require_permission("products.manage")),
     db: Session = Depends(get_db)
 ):
+    ws_id = require_workspace_id(current_user)
     cost_price = float(payload.get("cost_price", 0))
     current_price = float(payload.get("current_price", 0))
     if current_price < cost_price:
         raise HTTPException(status_code=422, detail="Selling price cannot be lower than cost price.")
 
     sku = payload.get("sku")
-    if db.query(Product).filter(Product.sku == sku).first():
+    if db.query(Product).filter(Product.workspace_id == ws_id, Product.sku == sku).first():
         raise HTTPException(status_code=422, detail="SKU already exists.")
 
+    supplier_id = payload.get("supplier_id")
+    if supplier_id is not None:
+        sup = db.query(Supplier).filter(Supplier.workspace_id == ws_id, Supplier.id == supplier_id).first()
+        if not sup:
+            raise HTTPException(status_code=404, detail="Supplier not found.")
+
     p = Product(
+        workspace_id=ws_id,
         category_id=payload.get("category_id"),
         brand_id=payload.get("brand_id"),
-        supplier_id=payload.get("supplier_id"),
+        supplier_id=supplier_id,
         name=payload.get("name"),
         sku=sku,
         cost_price=cost_price,
@@ -243,6 +252,7 @@ def create_product(
 
     if p.stock_quantity > 0:
         db.add(InventoryTransaction(
+            workspace_id=ws_id,
             product_id=p.id,
             user_id=current_user.id,
             type="IN",
@@ -276,6 +286,7 @@ def update_product(
     old_price = float(p.current_price)
     if "current_price" in payload and new_price != old_price:
         db.add(PriceHistory(
+            workspace_id=ws_id,
             product_id=p.id,
             old_price=old_price,
             new_price=new_price,
@@ -327,5 +338,6 @@ def get_suppliers(
     current_user: User = Depends(require_permission("products.view")),
     db: Session = Depends(get_db)
 ):
-    suppliers = db.query(Supplier).all()
+    ws_id = require_workspace_id(current_user)
+    suppliers = db.query(Supplier).filter(Supplier.workspace_id == ws_id).all()
     return [{"id": s.id, "name": s.name, "contact_info": s.contact_info} for s in suppliers]
