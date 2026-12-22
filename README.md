@@ -62,7 +62,9 @@ Projects 7-day, 30-day, and next-month sales velocity using Simple Moving Averag
 Clusters customers algorithmically via RFM scoring into *Champions, Loyal, Potential Loyalists, Recent, At Risk,* and *Lost* segments, with full order history timelines and VIP tracking.
 
 ### 🛍️ Multi-Tenant SaaS & ACID Order Lifecycle
-* **Workspace Isolation (Fail-Closed):** Every registered store (via email/password or Gmail OAuth) receives a strictly isolated multi-tenant workspace. All 15 tenant-scoped tables (`users`, `suppliers`, `products`, `customers`, `customer_segments`, `orders`, `promotions`, `recommendations`, `activity_logs`, `notifications`, `import_batches`, `inventory_transactions`, `price_history`, `revenue_daily`, `system_settings`) carry `workspace_id` (`NOT NULL`, indexed FK → `workspaces.id`), with composite primary keys on `revenue_daily(workspace_id, date)` and `system_settings(workspace_id, key)`. `categories` and `brands` are shared global taxonomies, while child tables (`order_details`, `payments`, `product_images`, `promotion_products`) inherit isolation via their tenant-scoped parent. A centralized SQLAlchemy ORM guard (`app/tenant.py`) enforces `workspace_id` on every `SELECT`/`UPDATE`/`DELETE` (refusing unscoped queries fail-closed with `TenantContextMissingError`) and auto-assigns/validates `workspace_id` on `INSERT`.
+* **Workspace Isolation (Fail-Closed):** Every registered store (via email/password or Gmail OAuth) receives a strictly isolated multi-tenant workspace. All 15 strict tenant-scoped tables (`users`, `suppliers`, `products`, `customers`, `customer_segments`, `orders`, `promotions`, `recommendations`, `activity_logs`, `notifications`, `import_batches`, `inventory_transactions`, `price_history`, `revenue_daily`, `system_settings`) carry `workspace_id` (`NOT NULL`, indexed FK → `workspaces.id`), with composite primary keys on `revenue_daily(workspace_id, date)` and `system_settings(workspace_id, key)`. `categories` and `brands` use nullable `workspace_id` (`NULL` = shared global standard taxonomy; non-null = tenant-private, editable/deletable only by its owning workspace), while child tables (`order_details`, `payments`, `product_images`, `promotion_products`) inherit isolation via their tenant-scoped parent. A centralized SQLAlchemy ORM guard (`app/tenant.py`) enforces `workspace_id` on every `SELECT`/`UPDATE`/`DELETE` (refusing unscoped queries fail-closed with `TenantContextMissingError`) and auto-assigns/validates `workspace_id` on `INSERT`.
+* **Safe Legacy Migration (No Demo Backfill):** `ensure_schema_upgrades()` derives `workspace_id` deterministically from parent tables and never silently dumps unowned legacy rows into demo workspace `#1`. If unowned rows remain, `MIGRATION_ORPHAN_POLICY=fail` (default) halts with per-table orphan counts, or `MIGRATION_ORPHAN_POLICY=quarantine` isolates them into the non-loginable `system-quarantine-orphans` workspace.
+* **TiDB Cloud Note (`render.yaml` port 4000):** On fresh TiDB Cloud databases, `Base.metadata.create_all()` creates the composite PKs directly. On an *existing* legacy TiDB clustered-index table, `ALTER TABLE ... DROP PRIMARY KEY, ADD PRIMARY KEY (...)` is not supported in-place by TiDB — a shadow-table create/copy/rename migration is required.
 * **ACID Orders & Inventory Velocity:** Full `Pending → Completed → Refunded / Cancelled` lifecycle with atomic inventory deduction/restoration, workspace-scoped `revenue_daily` aggregation (including past-date refund reversal), run-out horizon alerts, and immutable audit logs.
 
 ### 🌐 10-Language Global Localization & Account Preferences
@@ -173,8 +175,16 @@ npm run dev
 ### 4. Automated Verification Tests
 ```bash
 cd fastapi_backend
-# Isolated SQLite test DB (never touches production/local MySQL)
+
+# 1) Fast isolated SQLite test DB (never touches production/local MySQL)
 .\.venv\Scripts\python.exe -m pytest -v tests
+
+# 2) Full MySQL 8 verification via Docker (isolated test container)
+docker run -d --name srms-mysql8-test -e MYSQL_ALLOW_EMPTY_PASSWORD=yes -e MYSQL_DATABASE=srms_pytest_test -p 3307:3306 mysql:8.0
+# PowerShell:
+$env:DATABASE_URL="mysql+pymysql://root@127.0.0.1:3307/srms_pytest_test?charset=utf8mb4"
+.\.venv\Scripts\python.exe -m pytest -v tests
+docker rm -f srms-mysql8-test
 ```
 
 ### 5. Default Seeded Demo Accounts
@@ -224,7 +234,7 @@ SRMS/
 - **BR02 — True Net Profit Waterfall:** `Net Profit = Final Amount - COGS - Platform Fee - Seller Shipping Fee - Affiliate Fee`.
 - **BR03 — Atomicity & Stock Deduction:** Order completion and refunds execute inside atomic database transactions with `inventory_transactions` audit records.
 - **BR04 — Price Floor Enforcement:** Selling prices cannot drop below unit cost (`current_price >= cost_price`), enforced on both manual edits and AI recommendation execution.
-- **BR05 — Multi-Tenant Isolation:** All 15 tenant-scoped tables enforce `workspace_id` (`NOT NULL`, FK, indexed) with a centralized fail-closed SQLAlchemy guard (`app/tenant.py`), composite keys on `revenue_daily(workspace_id, date)` and `system_settings(workspace_id, key)`, and automated cross-tenant `pytest` coverage (37/37 passing).
+- **BR05 — Multi-Tenant Isolation:** All 15 strict tenant-scoped tables enforce `workspace_id` (`NOT NULL`, FK, indexed), `categories`/`brands` support nullable `workspace_id` (`NULL` global standard + tenant-private), with a centralized fail-closed SQLAlchemy guard (`app/tenant.py`), per-workspace background jobs (`RfmService.recalculate_all`, `RecommendationEngine.generate_for_all`), composite keys on `revenue_daily(workspace_id, date)` and `system_settings(workspace_id, key)`, and automated cross-tenant `pytest` coverage (42/42 passing on both SQLite and MySQL 8.4.3).
 - **BR06 — Defensive Growth Calculation:** Trend calculations guard against zero-division (`previous > 0`), returning `null` (`N/A`) when historical baseline data is absent.
 
 ---

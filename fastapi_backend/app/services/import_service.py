@@ -100,11 +100,17 @@ def _to_int(val: Any, default: int = 1) -> int:
     return max(1, int(round(f))) if f > 0 else default
 
 def _parse_date(val: Any) -> datetime:
+    if val is None or (not isinstance(val, str) and pd.isna(val)):
+        return datetime.utcnow()
+    if isinstance(val, pd.Timestamp):
+        if pd.isna(val):
+            return datetime.utcnow()
+        return val.to_pydatetime().replace(tzinfo=None)
     if isinstance(val, datetime):
         return val.replace(tzinfo=None)
-    if isinstance(val, pd.Timestamp):
-        return val.to_pydatetime().replace(tzinfo=None)
     s = str(val or "").strip()
+    if not s or s.lower() in ("nan", "nat", "none"):
+        return datetime.utcnow()
     for fmt in (
         "%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d",
         "%d/%m/%Y %H:%M:%S", "%d/%m/%Y %H:%M", "%d/%m/%Y",
@@ -115,7 +121,10 @@ def _parse_date(val: Any) -> datetime:
         except ValueError:
             continue
     try:
-        return pd.to_datetime(s).to_pydatetime().replace(tzinfo=None)
+        ts = pd.to_datetime(s)
+        if pd.isna(ts):
+            return datetime.utcnow()
+        return ts.to_pydatetime().replace(tzinfo=None)
     except Exception:
         return datetime.utcnow()
 
@@ -382,9 +391,18 @@ class OmnichannelImportService:
         summary = parsed["summary"]
         parsed_orders = parsed["parsed_orders"]
 
-        default_cat = db.query(Category).first()
+        default_cat = (
+            db.query(Category)
+            .filter(Category.workspace_id == ws_id, Category.name == "Omnichannel")
+            .first()
+        )
         if not default_cat:
-            default_cat = Category(name="Omnichannel", created_at=datetime.utcnow(), updated_at=datetime.utcnow())
+            default_cat = Category(
+                workspace_id=ws_id,
+                name="Omnichannel",
+                created_at=datetime.utcnow(),
+                updated_at=datetime.utcnow(),
+            )
             db.add(default_cat)
             db.flush()
 

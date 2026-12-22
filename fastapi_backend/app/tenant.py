@@ -16,6 +16,7 @@ class TenantIsolationViolationError(RuntimeError):
 _current_workspace_id: ContextVar[Optional[int]] = ContextVar("current_workspace_id", default=None)
 _bypass_tenant_guard: ContextVar[bool] = ContextVar("bypass_tenant_guard", default=False)
 _registered_models: Tuple[Type, ...] = ()
+_shared_or_tenant_models: Tuple[Type, ...] = ()
 _listeners_registered: bool = False
 
 
@@ -109,21 +110,34 @@ def _make_tenant_criterion(ws_id: int):
     return _criterion
 
 
-def register_tenant_guards(tenant_models: Tuple[Type, ...]) -> None:
+def _make_shared_or_tenant_criterion(ws_id: int):
+    """True closure for nullable workspace_id models (global NULL + tenant's own)."""
+    def _criterion(cls):
+        return (cls.workspace_id == ws_id) | (cls.workspace_id.is_(None))
+    return _criterion
+
+
+def register_tenant_guards(
+    tenant_models: Tuple[Type, ...],
+    shared_or_tenant_models: Tuple[Type, ...] = (),
+) -> None:
     """
     Attaches SQLAlchemy ORM event listeners to:
     1. Enforce workspace_id filtering on all SELECT/UPDATE/DELETE queries for tenant models
+       and shared-or-tenant models (Category/Brand: NULL=global + ws_id=tenant)
        using both SQL-level WHERE clauses (covering joins & column projections) and
        with_loader_criteria (fail-closed: raises TenantContextMissingError if missing).
     2. Auto-assign workspace_id on INSERT in before_flush and block cross-tenant writes.
     """
-    global _registered_models, _listeners_registered
+    global _registered_models, _shared_or_tenant_models, _listeners_registered
     _registered_models = tuple(tenant_models)
+    _shared_or_tenant_models = tuple(shared_or_tenant_models)
     if _listeners_registered:
         return
 
-    tenant_table_names = {m.__tablename__ for m in _registered_models}
-    table_to_model = {m.__tablename__: m for m in _registered_models}
+    all_guarded_models = _registered_models + _shared_or_tenant_models
+    tenant_table_names = {m.__tablename__ for m in all_guarded_models}
+    table_to_model = {m.__tablename__: m for m in all_guarded_models}
 
     @event.listens_for(Session, "do_orm_execute")
     def _enforce_tenant_filter(execute_state):
@@ -148,27 +162,28 @@ def register_tenant_guards(tenant_models: Tuple[Type, ...]) -> None:
 
         ws_int = int(ws_id)
         if execute_state.is_select:
-            # 1) SQL-level WHERE on every referenced tenant table (covers column projections & JOINs).
-            # Because workspace_id is NOT NULL on all tenant tables, IS NULL only matches
-            # non-matching LEFT OUTER JOIN rows and can NEVER leak another tenant's row.
+            # 1) SQL-level WHERE on every referenced tenant/shared table (covers column projections & JOINs).
+            # For NOT NULL tenant tables, IS NULL only matches non-matching LEFT OUTER JOIN rows.
+            # For nullable shared-or-tenant tables (Category, Brand), IS NULL includes global standard items.
             for tbl in matched_tables:
                 col = tbl.c.workspace_id
                 stmt = stmt.where((col == ws_int) | (col.is_(None)))
             # 2) ORM loader criteria for entity & relationship loads (using true closure for cache safety)
             crit = _make_tenant_criterion(ws_int)
+            shared_crit = _make_shared_or_tenant_criterion(ws_int)
             opts = [
-                with_loader_criteria(
-                    model,
-                    crit,
-                    include_aliases=True,
-                )
+                with_loader_criteria(model, crit, include_aliases=True)
                 for model in _registered_models
+            ] + [
+                with_loader_criteria(model, shared_crit, include_aliases=True)
+                for model in _shared_or_tenant_models
             ]
             execute_state.statement = stmt.options(*opts)
         elif execute_state.is_update or execute_state.is_delete:
             target_tbl = getattr(stmt, "table", None)
             if target_tbl is not None and target_tbl.name in table_to_model:
                 model = table_to_model[target_tbl.name]
+                # Even for shared-or-tenant models, bulk UPDATE/DELETE only ever touches tenant's own rows
                 execute_state.statement = stmt.where(model.workspace_id == ws_int)
 
     @event.listens_for(Session, "before_flush")
@@ -189,6 +204,13 @@ def register_tenant_guards(tenant_models: Tuple[Type, ...]) -> None:
                         )
                     obj.workspace_id = ws_id
                 elif ws_id is not None and int(obj_ws) != int(ws_id):
+                    raise TenantIsolationViolationError(
+                        f"Cross-tenant insert blocked for {type(obj).__name__}: "
+                        f"object workspace_id={obj_ws} != active workspace_id={ws_id}."
+                    )
+            elif isinstance(obj, _shared_or_tenant_models):
+                obj_ws = getattr(obj, "workspace_id", None)
+                if obj_ws is not None and ws_id is not None and int(obj_ws) != int(ws_id):
                     raise TenantIsolationViolationError(
                         f"Cross-tenant insert blocked for {type(obj).__name__}: "
                         f"object workspace_id={obj_ws} != active workspace_id={ws_id}."

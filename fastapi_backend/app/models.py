@@ -52,11 +52,12 @@ class User(Base):
     activity_logs = relationship("ActivityLog", back_populates="user")
 
 
-# Shared global taxonomy (no tenant PII)
+# Global standard (workspace_id IS NULL) + optional tenant-private categories
 class Category(Base):
     __tablename__ = "categories"
 
     id = Column(Integer, primary_key=True, index=True, autoincrement=True)
+    workspace_id = Column(Integer, ForeignKey("workspaces.id"), nullable=True, index=True)
     parent_id = Column(Integer, ForeignKey("categories.id"), nullable=True, index=True)
     name = Column(String(150), nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow)
@@ -65,12 +66,16 @@ class Category(Base):
     products = relationship("Product", back_populates="category")
 
 
-# Shared global taxonomy (no tenant PII)
+# Global standard (workspace_id IS NULL) + optional tenant-private brands
 class Brand(Base):
     __tablename__ = "brands"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "name", name="uq_brands_ws_name"),
+    )
 
     id = Column(Integer, primary_key=True, index=True, autoincrement=True)
-    name = Column(String(150), unique=True, nullable=False)
+    workspace_id = Column(Integer, ForeignKey("workspaces.id"), nullable=True, index=True)
+    name = Column(String(150), nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
@@ -403,4 +408,9 @@ TENANT_SCOPED_MODELS = (
     ImportBatch,
 )
 
-register_tenant_guards(TENANT_SCOPED_MODELS)
+SHARED_OR_TENANT_MODELS = (
+    Category,
+    Brand,
+)
+
+register_tenant_guards(TENANT_SCOPED_MODELS, SHARED_OR_TENANT_MODELS)

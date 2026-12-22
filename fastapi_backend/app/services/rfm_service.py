@@ -2,7 +2,8 @@ from datetime import datetime
 from typing import Optional, Tuple
 import pandas as pd
 from sqlalchemy.orm import Session
-from app.models import Customer, CustomerSegment, Notification
+from app.models import Customer, CustomerSegment, Notification, Workspace
+from app.database import QUARANTINE_WORKSPACE_SLUG, QUARANTINE_WORKSPACE_PLAN
 from app.tenant import require_workspace_id, tenant_context
 
 
@@ -31,8 +32,48 @@ class RfmService:
         return ("Average", False)
 
     @classmethod
+    def recalculate_all(cls, db: Session, workspace_id: Optional[int] = None) -> dict:
+        """
+        Background-job-safe entrypoint:
+        - If workspace_id is provided, recalculates RFM strictly for that workspace.
+        - If workspace_id is None, iterates every active non-quarantined workspace sequentially
+          inside its own isolated tenant_context(ws.id) so distributions never bleed across tenants.
+        """
+        if workspace_id is not None:
+            return cls._recompute_for_workspace(db, int(workspace_id))
+
+        workspaces = (
+            db.query(Workspace)
+            .filter(
+                Workspace.slug != QUARANTINE_WORKSPACE_SLUG,
+                Workspace.plan != QUARANTINE_WORKSPACE_PLAN,
+            )
+            .order_by(Workspace.id.asc())
+            .all()
+        )
+        total_updated = 0
+        total_transitions = 0
+        per_workspace: dict[int, dict] = {}
+        for ws in workspaces:
+            res = cls._recompute_for_workspace(db, int(ws.id))
+            per_workspace[int(ws.id)] = res
+            total_updated += int(res.get("updated", 0))
+            total_transitions += int(res.get("at_risk_transitions", 0))
+        return {
+            "workspaces_processed": len(workspaces),
+            "updated": total_updated,
+            "at_risk_transitions": total_transitions,
+            "per_workspace": per_workspace,
+        }
+
+    @classmethod
     def recompute_all(cls, db: Session, workspace_id: Optional[int] = None) -> dict:
-        ws_id = int(workspace_id) if workspace_id is not None else require_workspace_id()
+        if workspace_id is None:
+            return cls.recalculate_all(db, workspace_id=None)
+        return cls._recompute_for_workspace(db, int(workspace_id))
+
+    @classmethod
+    def _recompute_for_workspace(cls, db: Session, ws_id: int) -> dict:
         now = datetime.utcnow()
         with tenant_context(ws_id):
             customers = db.query(Customer).filter(Customer.workspace_id == ws_id).all()

@@ -6,8 +6,9 @@ from sqlalchemy.orm import Session
 from sqlalchemy import func, desc
 from app.models import (
     Recommendation, Product, Customer, CustomerSegment, Order, OrderDetail,
-    PriceHistory, InventoryTransaction, Promotion, PromotionProduct, Notification, User
+    PriceHistory, InventoryTransaction, Promotion, PromotionProduct, Notification, User, Workspace
 )
+from app.database import QUARANTINE_WORKSPACE_SLUG, QUARANTINE_WORKSPACE_PLAN
 from app.tenant import require_workspace_id, tenant_context
 
 class RecommendationEngine:
@@ -19,31 +20,72 @@ class RecommendationEngine:
     """
 
     @classmethod
+    def generate_for_all(cls, db: Session, workspace_id: Optional[int] = None) -> dict:
+        """
+        Background-job-safe entrypoint:
+        - If workspace_id is provided, generates recommendations strictly for that workspace.
+        - If workspace_id is None, iterates every active non-quarantined workspace sequentially
+          inside its own isolated tenant_context(ws.id).
+        """
+        if workspace_id is not None:
+            return cls._generate_for_workspace(db, int(workspace_id))
+
+        workspaces = (
+            db.query(Workspace)
+            .filter(
+                Workspace.slug != QUARANTINE_WORKSPACE_SLUG,
+                Workspace.plan != QUARANTINE_WORKSPACE_PLAN,
+            )
+            .order_by(Workspace.id.asc())
+            .all()
+        )
+        total_created = 0
+        per_workspace: dict[int, dict] = {}
+        for ws in workspaces:
+            res = cls._generate_for_workspace(db, int(ws.id))
+            per_workspace[int(ws.id)] = res
+            total_created += int(res.get("created", 0))
+        return {
+            "workspaces_processed": len(workspaces),
+            "created": total_created,
+            "per_workspace": per_workspace,
+        }
+
+    @classmethod
     def generate_recommendations(cls, db: Session, workspace_id: Optional[int] = None) -> dict:
-        ws_id = int(workspace_id) if workspace_id is not None else require_workspace_id()
+        if workspace_id is None:
+            return cls.generate_for_all(db, workspace_id=None)
+        return cls._generate_for_workspace(db, int(workspace_id))
+
+    @classmethod
+    def _generate_for_workspace(cls, db: Session, ws_id: int) -> dict:
         now = datetime.utcnow()
         thirty_days_ago = now - timedelta(days=30)
 
         with tenant_context(ws_id):
-            # Existing Pending recommendations set to prevent duplicate spam
-            pending_keys = {
-                (r.type.lower(), r.target_type.lower(), r.target_id)
-                for r in db.query(Recommendation).filter(
-                    Recommendation.workspace_id == ws_id, Recommendation.status == "Pending"
-                ).all()
-            }
+            return cls._generate_for_workspace_scoped(db, ws_id, now, thirty_days_ago)
 
-            # Sales velocity in last 30 days
-            velocities = dict(
-                db.query(
-                    OrderDetail.product_id,
-                    func.sum(OrderDetail.quantity).label("sold_qty")
-                ).join(Order, OrderDetail.order_id == Order.id)
-                 .filter(Order.workspace_id == ws_id, Order.status == "Completed", Order.order_date >= thirty_days_ago)
-                 .group_by(OrderDetail.product_id).all()
-            )
+    @classmethod
+    def _generate_for_workspace_scoped(cls, db: Session, ws_id: int, now: datetime, thirty_days_ago: datetime) -> dict:
+        # Existing Pending recommendations set to prevent duplicate spam
+        pending_keys = {
+            (r.type.lower(), r.target_type.lower(), r.target_id)
+            for r in db.query(Recommendation).filter(
+                Recommendation.workspace_id == ws_id, Recommendation.status == "Pending"
+            ).all()
+        }
 
-            products = db.query(Product).filter(Product.workspace_id == ws_id, Product.status == "Active").all()
+        # Sales velocity in last 30 days
+        velocities = dict(
+            db.query(
+                OrderDetail.product_id,
+                func.sum(OrderDetail.quantity).label("sold_qty")
+            ).join(Order, OrderDetail.order_id == Order.id)
+             .filter(Order.workspace_id == ws_id, Order.status == "Completed", Order.order_date >= thirty_days_ago)
+             .group_by(OrderDetail.product_id).all()
+        )
+
+        products = db.query(Product).filter(Product.workspace_id == ws_id, Product.status == "Active").all()
         created_count = 0
 
         # Rule 1: Critical Stockout Prevention (Inventory)

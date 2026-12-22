@@ -8,14 +8,27 @@ _BACKEND_ROOT = Path(__file__).resolve().parents[1]
 if str(_BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(_BACKEND_ROOT))
 
-# MUST be set BEFORE importing app.config / app.database / app.main so tests NEVER touch real MySQL!
-_TEST_DB_DIR = Path(tempfile.mkdtemp(prefix="srms_pytest_db_"))
-_TEST_DB_FILE = _TEST_DB_DIR / "srms_test.sqlite3"
-os.environ["DATABASE_URL"] = f"sqlite:///{_TEST_DB_FILE.as_posix()}"
+# MUST be set BEFORE importing app.config / app.database / app.main so tests NEVER touch real prod DB!
+# If the caller explicitly sets DATABASE_URL (e.g. pointing to an isolated MySQL 8 test DB),
+# honor it ONLY when the DB name contains 'test' or PYTEST_ALLOW_EXTERNAL_DB=1.
+_ext_db_url = os.environ.get("DATABASE_URL", "").strip()
+if _ext_db_url:
+    _lower_url = _ext_db_url.lower()
+    if "sqlite" not in _lower_url and "test" not in _lower_url and os.environ.get("PYTEST_ALLOW_EXTERNAL_DB") != "1":
+        raise RuntimeError(
+            f"Refusing to run pytest against non-test DATABASE_URL: {_ext_db_url}. "
+            "Use a database name containing 'test' (e.g. srms_test) or unset DATABASE_URL."
+        )
+else:
+    _TEST_DB_DIR = Path(tempfile.mkdtemp(prefix="srms_pytest_db_"))
+    _TEST_DB_FILE = _TEST_DB_DIR / "srms_test.sqlite3"
+    os.environ["DATABASE_URL"] = f"sqlite:///{_TEST_DB_FILE.as_posix()}"
+
 os.environ["APP_ENV"] = "testing"
 os.environ["SECRET_KEY"] = "pytest-isolated-secret-key-at-least-32-chars-long!!"
 
 import pytest
+from sqlalchemy import text
 from fastapi.testclient import TestClient
 
 from app.database import Base, engine, SessionLocal
@@ -56,10 +69,19 @@ def _make_token(user: User, role_name: str) -> str:
 
 @pytest.fixture(autouse=True)
 def isolated_db():
-    """Reset the isolated SQLite test DB before every test."""
+    """Reset the isolated test DB (SQLite or MySQL test schema) before every test."""
     reset_tenant_context()
     _clear_rate_limit_buckets()
-    Base.metadata.drop_all(bind=engine)
+    if engine.dialect.name == "mysql":
+        with engine.connect() as conn:
+            conn.execute(text("SET FOREIGN_KEY_CHECKS = 0"))
+            conn.commit()
+        Base.metadata.drop_all(bind=engine)
+        with engine.connect() as conn:
+            conn.execute(text("SET FOREIGN_KEY_CHECKS = 1"))
+            conn.commit()
+    else:
+        Base.metadata.drop_all(bind=engine)
     Base.metadata.create_all(bind=engine)
     yield
     reset_tenant_context()
@@ -96,13 +118,12 @@ def two_workspaces():
             roles[rname] = r
         cat = Category(name="Shared Electronics", created_at=now, updated_at=now)
         brand = Brand(name="Shared BrandX", created_at=now, updated_at=now)
-        db.add_all([cat, brand])
-
-        # 2. Workspaces A and B
         ws_a = Workspace(name="Alpha Store WS_A", slug="alpha-store-a", plan="Pro", created_at=now, updated_at=now)
         ws_b = Workspace(name="Beta Secret Store WS_B", slug="beta-store-b", plan="Pro", created_at=now, updated_at=now)
-        db.add_all([ws_a, ws_b])
+        db.add_all([cat, brand, ws_a, ws_b])
         db.flush()
+        cat_id = cat.id
+        brand_id = brand.id
 
         pw_hash = get_password_hash("Password123!")
 
@@ -418,6 +439,6 @@ def two_workspaces():
         data_b = _seed_workspace(ws_b, "BETA", create_all_roles=False)
         db.commit()
 
-        return {"A": data_a, "B": data_b, "category_id": cat.id, "brand_id": brand.id}
+        return {"A": data_a, "B": data_b, "category_id": cat_id, "brand_id": brand_id}
     finally:
         db.close()
