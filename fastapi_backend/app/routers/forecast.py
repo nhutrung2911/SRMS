@@ -10,6 +10,37 @@ from app.permissions import require_permission
 
 router = APIRouter(prefix="/api", tags=["Forecast & Insights"])
 
+def _fit_ewma_dow(cal_dates: list[date], revenues: np.ndarray) -> tuple[float, float, dict[int, float]]:
+    """Fits EWMA baseline, dampened trend slope, and Day-of-Week factors strictly on a given prefix."""
+    n = len(revenues)
+    recent_slice = revenues[-30:] if n >= 30 else revenues
+    weights = np.exp(np.linspace(-1.0, 0.0, len(recent_slice)))
+    weights /= weights.sum()
+    ewma_base = float(np.dot(recent_slice, weights))
+
+    slope = 0.0
+    if len(recent_slice) >= 7:
+        x = np.arange(len(recent_slice), dtype=float)
+        poly_slope = float(np.polyfit(x, recent_slice, 1)[0])
+        max_drift = ewma_base * 0.015
+        slope = max(-max_drift, min(max_drift, poly_slope * 0.35))
+
+    overall_mean = float(revenues.mean())
+    dow_buckets: dict[int, list[float]] = {d: [] for d in range(7)}
+    for dt_val, rev_val in zip(cal_dates, revenues):
+        dow_buckets[dt_val.weekday()].append(float(rev_val))
+
+    dow_factors: dict[int, float] = {}
+    for d in range(7):
+        if dow_buckets[d] and overall_mean > 0:
+            raw_factor = float(np.mean(dow_buckets[d])) / overall_mean
+            dow_factors[d] = 0.3 + 0.7 * max(0.5, min(1.8, raw_factor))
+        else:
+            dow_factors[d] = 1.0
+
+    return ewma_base, slope, dow_factors
+
+
 @router.get("/forecast")
 def get_forecast(
     period: str = Query("next30"),
@@ -25,92 +56,110 @@ def get_forecast(
     else:
         k_days = 30
 
-    # Fetch up to 90 historical daily records to capture Day-of-Week seasonality + linear/EWMA momentum
-    history_rows = db.query(RevenueDaily).order_by(desc(RevenueDaily.date)).limit(60).all()
-    history_rows.reverse()
+    # Fetch recorded daily revenues and construct a continuous calendar series (zero-filling days with 0 orders)
+    today = date.today()
+    window_cutoff = today - timedelta(days=90)
+    raw_rows = (
+        db.query(RevenueDaily)
+        .filter(RevenueDaily.date >= window_cutoff)
+        .order_by(RevenueDaily.date.asc())
+        .all()
+    )
+    if not raw_rows:
+        # Fallback if all historical data is older than 90 days
+        raw_rows = db.query(RevenueDaily).order_by(desc(RevenueDaily.date)).limit(60).all()
+        raw_rows.reverse()
 
-    revenues = np.array([float(r.total_revenue or 0) for r in history_rows], dtype=float)
-    n = len(revenues)
-
-    if n == 0:
+    if not raw_rows:
         return {
             "period": period,
             "summary": {"expected": 0, "low": 0, "high": 0, "trend": None},
             "data": [],
-            "model": "Seasonal EWMA"
+            "model": "Seasonal EWMA (Zero-Filled + Walk-Forward Backtest)",
+            "backtest": {
+                "samples": 0,
+                "rmse": 0.0,
+                "mae": 0.0,
+                "lag1_autocorr": 0.0,
+                "interval_method": "walk_forward_ar1_prediction_band",
+            },
         }
 
-    # Exponentially Weighted Baseline (gives higher weight to recent 14-30 days)
-    recent_slice = revenues[-30:] if n >= 30 else revenues
-    weights = np.exp(np.linspace(-1.0, 0.0, len(recent_slice)))
-    weights /= weights.sum()
-    ewma_base = float(np.dot(recent_slice, weights))
+    rev_by_date = {r.date: float(r.total_revenue or 0) for r in raw_rows}
+    min_rec_date = min(rev_by_date.keys())
+    max_rec_date = max(rev_by_date.keys())
 
-    # Gentle linear trend slope (dampened to avoid unrealistic runaway)
-    slope = 0.0
-    if len(recent_slice) >= 7:
-        x = np.arange(len(recent_slice), dtype=float)
-        poly_slope = float(np.polyfit(x, recent_slice, 1)[0])
-        # Cap daily drift at +/- 1.5% of baseline per day for stability
-        max_drift = ewma_base * 0.015
-        slope = max(-max_drift, min(max_drift, poly_slope * 0.35))
+    # Continuous calendar range: fill every missing calendar day (including trailing zero-order days up to yesterday) with 0.0
+    end_cal = max(max_rec_date, today - timedelta(days=1)) if max_rec_date >= window_cutoff else max_rec_date
+    start_cal = max(min_rec_date, end_cal - timedelta(days=89))
 
-    # Multiplicative Day-of-Week Seasonality Factors (Mon=0 .. Sun=6)
-    overall_mean = float(revenues.mean()) if revenues.mean() > 0 else 1.0
-    dow_buckets = {d: [] for d in range(7)}
-    for r in history_rows:
-        dow_buckets[r.date.weekday()].append(float(r.total_revenue or 0))
+    cal_dates: list[date] = []
+    cal_revs: list[float] = []
+    cursor_d = start_cal
+    while cursor_d <= end_cal:
+        cal_dates.append(cursor_d)
+        cal_revs.append(rev_by_date.get(cursor_d, 0.0))
+        cursor_d += timedelta(days=1)
 
-    dow_factors = {}
-    for d in range(7):
-        if dow_buckets[d] and overall_mean > 0:
-            raw_factor = float(np.mean(dow_buckets[d])) / overall_mean
-            # Shrink extreme factors slightly toward 1.0 for robustness
-            dow_factors[d] = 0.3 + 0.7 * max(0.5, min(1.8, raw_factor))
+    revenues = np.array(cal_revs, dtype=float)
+    n = len(revenues)
+
+    # Final model fit on full zero-filled series
+    ewma_base, slope, dow_factors = _fit_ewma_dow(cal_dates, revenues)
+
+    # Out-of-sample 1-step-ahead walk-forward backtest (no future leakage)
+    oos_errors: list[float] = []
+    min_train = min(7, max(2, n // 2))
+    if n > min_train:
+        for t in range(min_train, n):
+            b_ewma, b_slope, b_dow = _fit_ewma_dow(cal_dates[:t], revenues[:t])
+            pred_t = max(0.0, (b_ewma + b_slope) * b_dow.get(cal_dates[t].weekday(), 1.0))
+            oos_errors.append(float(revenues[t] - pred_t))
+
+    if len(oos_errors) >= 2:
+        err_arr = np.array(oos_errors, dtype=float)
+        oos_rmse = float(np.sqrt(np.mean(err_arr ** 2)))
+        oos_mae = float(np.mean(np.abs(err_arr)))
+        if len(err_arr) >= 4 and float(np.std(err_arr[:-1])) > 0 and float(np.std(err_arr[1:])) > 0:
+            raw_corr = float(np.corrcoef(err_arr[:-1], err_arr[1:])[0, 1])
+            rho1 = max(0.0, min(0.85, raw_corr if not math.isnan(raw_corr) else 0.0))
         else:
-            dow_factors[d] = 1.0
-
-    # Residual standard deviation (for authentic 90% CI = 1.645 * sigma)
-    if len(recent_slice) >= 2:
-        fitted = np.array([
-            ewma_base * dow_factors[history_rows[-(len(recent_slice) - idx)].date.weekday()]
-            for idx in range(len(recent_slice))
-        ])
-        residuals = recent_slice - fitted
-        std_dev = float(np.std(residuals, ddof=1))
+            rho1 = 0.25
+    elif n >= 2:
+        oos_rmse = float(np.std(revenues, ddof=1))
+        oos_mae = float(np.mean(np.abs(revenues - revenues.mean())))
+        rho1 = 0.25
     else:
-        std_dev = 0.0
+        oos_rmse = 0.0
+        oos_mae = 0.0
+        rho1 = 0.0
 
     chart_points = []
-    actual_slice = history_rows[-20:] if n >= 20 else history_rows
-    for r in actual_slice:
+    actual_start = max(0, n - 20)
+    for dt_val, rev_val in zip(cal_dates[actual_start:], revenues[actual_start:]):
         chart_points.append({
-            "label": r.date.strftime("%b %d"),
-            "actual": float(r.total_revenue or 0),
+            "label": dt_val.strftime("%b %d"),
+            "actual": float(rev_val),
             "forecast": None,
             "lower": None,
             "upper": None,
         })
 
-    last_date = actual_slice[-1].date if actual_slice else date.today()
-
+    last_date = cal_dates[-1]
     expected_total = 0.0
-    low_total = 0.0
-    high_total = 0.0
 
     for i in range(1, k_days + 1):
         future_date = last_date + timedelta(days=i)
         seasonal_mult = dow_factors.get(future_date.weekday(), 1.0)
         day_pred = max(0.0, (ewma_base + slope * i) * seasonal_mult)
 
-        uncertainty = 1.0 + (i / k_days) * 0.20
-        p_lower = max(0, round(day_pred - 1.645 * std_dev * uncertainty))
-        p_upper = round(day_pred + 1.645 * std_dev * uncertainty)
+        # Daily backtested prediction band widens gently with horizon h
+        horizon_sigma = oos_rmse * math.sqrt(1.0 + 0.02 * (i - 1))
+        p_lower = max(0, round(day_pred - 1.645 * horizon_sigma))
+        p_upper = round(day_pred + 1.645 * horizon_sigma)
         p_mid = round(day_pred)
 
         expected_total += p_mid
-        low_total += p_lower
-        high_total += p_upper
 
         chart_points.append({
             "label": future_date.strftime("%b %d"),
@@ -120,22 +169,36 @@ def get_forecast(
             "upper": p_upper,
         })
 
-    # Compare expected vs preceding K historical days
-    prev_rows = db.query(RevenueDaily).order_by(desc(RevenueDaily.date)).limit(k_days).all()
+    # Cumulative K-day prediction band accounting for AR(1) error correlation across days:
+    # Var(sum_{i=1..K} e_i) = sigma^2 * (K + 2 * sum_{d=1..K-1} (K - d) * rho1^d)
+    corr_sum = sum((k_days - d) * (rho1 ** d) for d in range(1, k_days))
+    period_variance = (oos_rmse ** 2) * (k_days + 2.0 * corr_sum)
+    period_sigma = math.sqrt(max(0.0, period_variance))
+    low_total = max(0, round(expected_total - 1.645 * period_sigma))
+    high_total = round(expected_total + 1.645 * period_sigma)
+
+    # Compare expected vs preceding K continuous calendar days (including 0-order days)
     trend = None
-    if len(prev_rows) == k_days:
-        prev_rev = sum(float(r.total_revenue or 0) for r in prev_rows)
+    if n >= k_days:
+        prev_rev = float(revenues[-k_days:].sum())
         if prev_rev > 0:
             trend = round(((expected_total - prev_rev) / prev_rev) * 100, 1)
 
     return {
         "period": period,
-        "model": "Seasonal EWMA (Day-of-Week + Momentum)",
+        "model": "Seasonal EWMA (Zero-Filled + Walk-Forward Backtest)",
         "summary": {
             "expected": round(expected_total),
             "low": round(low_total),
             "high": round(high_total),
             "trend": trend,
+        },
+        "backtest": {
+            "samples": len(oos_errors),
+            "rmse": round(oos_rmse, 2),
+            "mae": round(oos_mae, 2),
+            "lag1_autocorr": round(rho1, 3),
+            "interval_method": "walk_forward_ar1_prediction_band",
         },
         "data": chart_points,
     }

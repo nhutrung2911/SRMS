@@ -1,6 +1,6 @@
 from datetime import datetime
 from typing import Optional
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 from sqlalchemy import desc, or_, func, String, cast
 from app.database import get_db
@@ -9,18 +9,22 @@ from app.models import (
 )
 from app.auth import get_current_user
 from app.permissions import PermissionService
+from app.tenant import require_workspace_id
 
 router = APIRouter(prefix="/api", tags=["Notifications & Search"])
 
-def _sync_live_notifications(db: Session):
-    """Ensures key operational anomalies are reflected in the notifications table without duplicates."""
+def _sync_live_notifications(db: Session, ws_id: int):
+    """Ensures key operational anomalies for ws_id are reflected without duplicates."""
     now = datetime.utcnow()
     existing_titles = {
-        n.title for n in db.query(Notification.title).order_by(desc(Notification.id)).limit(50).all()
+        n.title for n in db.query(Notification.title)
+        .filter(Notification.workspace_id == ws_id)
+        .order_by(desc(Notification.id)).limit(50).all()
     }
 
     # 1. Out of stock / Low stock check
     low_prods = db.query(Product).filter(
+        Product.workspace_id == ws_id,
         Product.status == "Active",
         Product.stock_quantity <= Product.reorder_level
     ).order_by(Product.stock_quantity.asc()).limit(2).all()
@@ -29,6 +33,7 @@ def _sync_live_notifications(db: Session):
         title = f"Low stock alert: {lp.name} ({lp.stock_quantity} units)"
         if title not in existing_titles:
             db.add(Notification(
+                workspace_id=ws_id,
                 type="inventory",
                 severity="warning" if lp.stock_quantity > 0 else "danger",
                 title=title,
@@ -40,11 +45,14 @@ def _sync_live_notifications(db: Session):
             existing_titles.add(title)
 
     # 2. Pending Recommendations
-    pending_recs = db.query(func.count(Recommendation.id)).filter(Recommendation.status == "Pending").scalar() or 0
+    pending_recs = db.query(func.count(Recommendation.id)).filter(
+        Recommendation.workspace_id == ws_id, Recommendation.status == "Pending"
+    ).scalar() or 0
     if pending_recs > 0:
         rec_title = f"{pending_recs} operational recommendations awaiting review"
         if rec_title not in existing_titles:
             db.add(Notification(
+                workspace_id=ws_id,
                 type="recommendation",
                 severity="info",
                 title=rec_title,
@@ -56,6 +64,7 @@ def _sync_live_notifications(db: Session):
 
     # 3. At-Risk VIP customers
     at_risk_vips = db.query(func.count(CustomerSegment.id)).filter(
+        CustomerSegment.workspace_id == ws_id,
         CustomerSegment.segment_name == "At Risk",
         CustomerSegment.is_vip == True,
     ).scalar() or 0
@@ -63,6 +72,7 @@ def _sync_live_notifications(db: Session):
         vip_title = f"Churn risk: {at_risk_vips} VIP customer(s) in At-Risk cohort"
         if vip_title not in existing_titles:
             db.add(Notification(
+                workspace_id=ws_id,
                 type="customer",
                 severity="danger",
                 title=vip_title,
@@ -78,7 +88,8 @@ def list_notifications(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    _sync_live_notifications(db)
+    ws_id = require_workspace_id(current_user)
+    _sync_live_notifications(db, ws_id)
 
     allowed_types = []
     if PermissionService.can(current_user, "inventory.view"):
@@ -94,6 +105,7 @@ def list_notifications(
         return {"unread_count": 0, "items": []}
 
     rows = db.query(Notification).filter(
+        Notification.workspace_id == ws_id,
         Notification.type.in_(allowed_types)
     ).order_by(desc(Notification.created_at), desc(Notification.id)).limit(15).all()
 
@@ -122,7 +134,10 @@ def mark_all_notifications_read(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    db.query(Notification).filter(Notification.is_read == False).update({"is_read": True})
+    ws_id = require_workspace_id(current_user)
+    db.query(Notification).filter(
+        Notification.workspace_id == ws_id, Notification.is_read == False
+    ).update({"is_read": True})
     db.commit()
     return {"message": "All notifications marked as read"}
 
@@ -132,10 +147,12 @@ def mark_notification_read(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    n = db.query(Notification).filter(Notification.id == notif_id).first()
-    if n:
-        n.is_read = True
-        db.commit()
+    ws_id = require_workspace_id(current_user)
+    n = db.query(Notification).filter(Notification.workspace_id == ws_id, Notification.id == notif_id).first()
+    if not n:
+        raise HTTPException(status_code=404, detail="Notification not found")
+    n.is_read = True
+    db.commit()
     return {"message": "Marked as read"}
 
 @router.get("/search")

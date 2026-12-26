@@ -9,6 +9,7 @@ from app.models import (
     InventoryTransaction, Order, OrderDetail, Recommendation, User
 )
 from app.permissions import require_permission
+from app.tenant import require_workspace_id
 
 router = APIRouter(prefix="/api", tags=["Products"])
 
@@ -213,19 +214,39 @@ def create_product(
     current_user: User = Depends(require_permission("products.manage")),
     db: Session = Depends(get_db)
 ):
+    ws_id = require_workspace_id(current_user)
     cost_price = float(payload.get("cost_price", 0))
     current_price = float(payload.get("current_price", 0))
     if current_price < cost_price:
         raise HTTPException(status_code=422, detail="Selling price cannot be lower than cost price.")
 
     sku = payload.get("sku")
-    if db.query(Product).filter(Product.sku == sku).first():
+    if db.query(Product).filter(Product.workspace_id == ws_id, Product.sku == sku).first():
         raise HTTPException(status_code=422, detail="SKU already exists.")
 
+    supplier_id = payload.get("supplier_id")
+    if supplier_id is not None:
+        sup = db.query(Supplier).filter(Supplier.workspace_id == ws_id, Supplier.id == supplier_id).first()
+        if not sup:
+            raise HTTPException(status_code=404, detail="Supplier not found.")
+
+    category_id = payload.get("category_id")
+    if category_id is not None:
+        cat = db.query(Category).filter(Category.id == category_id).first()
+        if not cat:
+            raise HTTPException(status_code=404, detail="Category not found.")
+
+    brand_id = payload.get("brand_id")
+    if brand_id is not None:
+        br = db.query(Brand).filter(Brand.id == brand_id).first()
+        if not br:
+            raise HTTPException(status_code=404, detail="Brand not found.")
+
     p = Product(
+        workspace_id=ws_id,
         category_id=payload.get("category_id"),
         brand_id=payload.get("brand_id"),
-        supplier_id=payload.get("supplier_id"),
+        supplier_id=supplier_id,
         name=payload.get("name"),
         sku=sku,
         cost_price=cost_price,
@@ -243,6 +264,7 @@ def create_product(
 
     if p.stock_quantity > 0:
         db.add(InventoryTransaction(
+            workspace_id=ws_id,
             product_id=p.id,
             user_id=current_user.id,
             type="IN",
@@ -276,6 +298,7 @@ def update_product(
     old_price = float(p.current_price)
     if "current_price" in payload and new_price != old_price:
         db.add(PriceHistory(
+            workspace_id=ws_id,
             product_id=p.id,
             old_price=old_price,
             new_price=new_price,
@@ -311,21 +334,149 @@ def get_categories(
     current_user: User = Depends(require_permission("products.view")),
     db: Session = Depends(get_db)
 ):
-    cats = db.query(Category).all()
-    return [{"id": c.id, "name": c.name} for c in cats]
+    cats = db.query(Category).order_by(Category.id.asc()).all()
+    return [
+        {"id": c.id, "name": c.name, "workspace_id": c.workspace_id, "is_global": c.workspace_id is None}
+        for c in cats
+    ]
+
+
+@router.post("/categories", status_code=201)
+def create_category(
+    payload: dict,
+    current_user: User = Depends(require_permission("products.manage")),
+    db: Session = Depends(get_db),
+):
+    ws_id = require_workspace_id(current_user)
+    name = (payload.get("name") or "").strip()
+    if not name:
+        raise HTTPException(status_code=422, detail="Category name is required.")
+    now = datetime.utcnow()
+    cat = Category(workspace_id=ws_id, parent_id=payload.get("parent_id"), name=name, created_at=now, updated_at=now)
+    db.add(cat)
+    db.commit()
+    db.refresh(cat)
+    return {"id": cat.id, "name": cat.name, "workspace_id": cat.workspace_id, "is_global": False}
+
+
+@router.put("/categories/{category_id}")
+def update_category(
+    category_id: int,
+    payload: dict,
+    current_user: User = Depends(require_permission("products.manage")),
+    db: Session = Depends(get_db),
+):
+    ws_id = require_workspace_id(current_user)
+    cat = db.query(Category).filter(Category.id == category_id).first()
+    if not cat:
+        raise HTTPException(status_code=404, detail="Category not found")
+    if cat.workspace_id is None:
+        raise HTTPException(status_code=403, detail="Cannot modify a global standard category.")
+    if int(cat.workspace_id) != ws_id:
+        raise HTTPException(status_code=404, detail="Category not found")
+    if "name" in payload and str(payload["name"]).strip():
+        cat.name = str(payload["name"]).strip()
+    cat.updated_at = datetime.utcnow()
+    db.commit()
+    return {"id": cat.id, "name": cat.name, "workspace_id": cat.workspace_id, "is_global": False}
+
+
+@router.delete("/categories/{category_id}")
+def delete_category(
+    category_id: int,
+    current_user: User = Depends(require_permission("products.manage")),
+    db: Session = Depends(get_db),
+):
+    ws_id = require_workspace_id(current_user)
+    cat = db.query(Category).filter(Category.id == category_id).first()
+    if not cat:
+        raise HTTPException(status_code=404, detail="Category not found")
+    if cat.workspace_id is None:
+        raise HTTPException(status_code=403, detail="Cannot delete a global standard category.")
+    if int(cat.workspace_id) != ws_id:
+        raise HTTPException(status_code=404, detail="Category not found")
+    db.delete(cat)
+    db.commit()
+    return {"message": "Category deleted"}
+
 
 @router.get("/brands")
 def get_brands(
     current_user: User = Depends(require_permission("products.view")),
     db: Session = Depends(get_db)
 ):
-    brands = db.query(Brand).all()
-    return [{"id": b.id, "name": b.name} for b in brands]
+    brands = db.query(Brand).order_by(Brand.id.asc()).all()
+    return [
+        {"id": b.id, "name": b.name, "workspace_id": b.workspace_id, "is_global": b.workspace_id is None}
+        for b in brands
+    ]
+
+
+@router.post("/brands", status_code=201)
+def create_brand(
+    payload: dict,
+    current_user: User = Depends(require_permission("products.manage")),
+    db: Session = Depends(get_db),
+):
+    ws_id = require_workspace_id(current_user)
+    name = (payload.get("name") or "").strip()
+    if not name:
+        raise HTTPException(status_code=422, detail="Brand name is required.")
+    if db.query(Brand).filter(Brand.workspace_id == ws_id, Brand.name == name).first():
+        raise HTTPException(status_code=422, detail="Brand already exists in this workspace.")
+    now = datetime.utcnow()
+    brand = Brand(workspace_id=ws_id, name=name, created_at=now, updated_at=now)
+    db.add(brand)
+    db.commit()
+    db.refresh(brand)
+    return {"id": brand.id, "name": brand.name, "workspace_id": brand.workspace_id, "is_global": False}
+
+
+@router.put("/brands/{brand_id}")
+def update_brand(
+    brand_id: int,
+    payload: dict,
+    current_user: User = Depends(require_permission("products.manage")),
+    db: Session = Depends(get_db),
+):
+    ws_id = require_workspace_id(current_user)
+    brand = db.query(Brand).filter(Brand.id == brand_id).first()
+    if not brand:
+        raise HTTPException(status_code=404, detail="Brand not found")
+    if brand.workspace_id is None:
+        raise HTTPException(status_code=403, detail="Cannot modify a global standard brand.")
+    if int(brand.workspace_id) != ws_id:
+        raise HTTPException(status_code=404, detail="Brand not found")
+    if "name" in payload and str(payload["name"]).strip():
+        brand.name = str(payload["name"]).strip()
+    brand.updated_at = datetime.utcnow()
+    db.commit()
+    return {"id": brand.id, "name": brand.name, "workspace_id": brand.workspace_id, "is_global": False}
+
+
+@router.delete("/brands/{brand_id}")
+def delete_brand(
+    brand_id: int,
+    current_user: User = Depends(require_permission("products.manage")),
+    db: Session = Depends(get_db),
+):
+    ws_id = require_workspace_id(current_user)
+    brand = db.query(Brand).filter(Brand.id == brand_id).first()
+    if not brand:
+        raise HTTPException(status_code=404, detail="Brand not found")
+    if brand.workspace_id is None:
+        raise HTTPException(status_code=403, detail="Cannot delete a global standard brand.")
+    if int(brand.workspace_id) != ws_id:
+        raise HTTPException(status_code=404, detail="Brand not found")
+    db.delete(brand)
+    db.commit()
+    return {"message": "Brand deleted"}
 
 @router.get("/suppliers")
 def get_suppliers(
     current_user: User = Depends(require_permission("products.view")),
     db: Session = Depends(get_db)
 ):
-    suppliers = db.query(Supplier).all()
+    ws_id = require_workspace_id(current_user)
+    suppliers = db.query(Supplier).filter(Supplier.workspace_id == ws_id).all()
     return [{"id": s.id, "name": s.name, "contact_info": s.contact_info} for s in suppliers]

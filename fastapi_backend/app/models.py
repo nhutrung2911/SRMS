@@ -1,10 +1,12 @@
 from datetime import datetime
 from sqlalchemy import (
     Column, Integer, String, Text, Numeric, DateTime, Date,
-    ForeignKey, Boolean, JSON
+    ForeignKey, Boolean, JSON, UniqueConstraint
 )
 from sqlalchemy.orm import relationship
 from app.database import Base
+from app.tenant import register_tenant_guards
+
 
 class Workspace(Base):
     __tablename__ = "workspaces"
@@ -17,6 +19,7 @@ class Workspace(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
+
 class Role(Base):
     __tablename__ = "roles"
 
@@ -27,11 +30,12 @@ class Role(Base):
 
     users = relationship("User", back_populates="role")
 
+
 class User(Base):
     __tablename__ = "users"
 
     id = Column(Integer, primary_key=True, index=True, autoincrement=True)
-    workspace_id = Column(Integer, default=1, nullable=False, index=True)
+    workspace_id = Column(Integer, ForeignKey("workspaces.id"), nullable=False, index=True)
     role_id = Column(Integer, ForeignKey("roles.id"), nullable=False, index=True)
     name = Column(String(150), nullable=False)
     email = Column(String(150), unique=True, nullable=False, index=True)
@@ -47,10 +51,13 @@ class User(Base):
     orders = relationship("Order", back_populates="staff")
     activity_logs = relationship("ActivityLog", back_populates="user")
 
+
+# Global standard (workspace_id IS NULL) + optional tenant-private categories
 class Category(Base):
     __tablename__ = "categories"
 
     id = Column(Integer, primary_key=True, index=True, autoincrement=True)
+    workspace_id = Column(Integer, ForeignKey("workspaces.id"), nullable=True, index=True)
     parent_id = Column(Integer, ForeignKey("categories.id"), nullable=True, index=True)
     name = Column(String(150), nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow)
@@ -58,20 +65,29 @@ class Category(Base):
 
     products = relationship("Product", back_populates="category")
 
+
+# Global standard (workspace_id IS NULL) + optional tenant-private brands
 class Brand(Base):
     __tablename__ = "brands"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "name", name="uq_brands_ws_name"),
+    )
 
     id = Column(Integer, primary_key=True, index=True, autoincrement=True)
-    name = Column(String(150), unique=True, nullable=False)
+    workspace_id = Column(Integer, ForeignKey("workspaces.id"), nullable=True, index=True)
+    name = Column(String(150), nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
     products = relationship("Product", back_populates="brand")
 
+
+# Per-workspace: contains private supplier contact_info
 class Supplier(Base):
     __tablename__ = "suppliers"
 
     id = Column(Integer, primary_key=True, index=True, autoincrement=True)
+    workspace_id = Column(Integer, ForeignKey("workspaces.id"), nullable=False, index=True)
     name = Column(String(150), nullable=False)
     contact_info = Column(String(255), nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
@@ -79,16 +95,20 @@ class Supplier(Base):
 
     products = relationship("Product", back_populates="supplier")
 
+
 class Product(Base):
     __tablename__ = "products"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "sku", name="uq_products_ws_sku"),
+    )
 
     id = Column(Integer, primary_key=True, index=True, autoincrement=True)
-    workspace_id = Column(Integer, default=1, nullable=False, index=True)
+    workspace_id = Column(Integer, ForeignKey("workspaces.id"), nullable=False, index=True)
     category_id = Column(Integer, ForeignKey("categories.id"), nullable=False, index=True)
     brand_id = Column(Integer, ForeignKey("brands.id"), nullable=True, index=True)
     supplier_id = Column(Integer, ForeignKey("suppliers.id"), nullable=True, index=True)
     name = Column(String(200), nullable=False)
-    sku = Column(String(64), unique=True, nullable=False, index=True)
+    sku = Column(String(64), nullable=False, index=True)
     cost_price = Column(Numeric(15, 2), default=0)
     base_price = Column(Numeric(15, 2), default=0)
     current_price = Column(Numeric(15, 2), default=0)
@@ -105,6 +125,7 @@ class Product(Base):
     order_details = relationship("OrderDetail", back_populates="product")
     promotions = relationship("Promotion", secondary="promotion_products", back_populates="products")
 
+
 class ProductImage(Base):
     __tablename__ = "product_images"
 
@@ -116,13 +137,17 @@ class ProductImage(Base):
 
     product = relationship("Product", back_populates="images")
 
+
 class Customer(Base):
     __tablename__ = "customers"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "email", name="uq_customers_ws_email"),
+    )
 
     id = Column(Integer, primary_key=True, index=True, autoincrement=True)
-    workspace_id = Column(Integer, default=1, nullable=False, index=True)
+    workspace_id = Column(Integer, ForeignKey("workspaces.id"), nullable=False, index=True)
     name = Column(String(150), nullable=False)
-    email = Column(String(150), unique=True, nullable=True)
+    email = Column(String(150), nullable=True, index=True)
     phone = Column(String(30), nullable=True)
     address = Column(String(500), nullable=True)
     total_spending = Column(Numeric(18, 2), default=0, index=True)
@@ -134,10 +159,12 @@ class Customer(Base):
     orders = relationship("Order", back_populates="customer")
     segment = relationship("CustomerSegment", back_populates="customer", uselist=False, cascade="all, delete-orphan")
 
+
 class CustomerSegment(Base):
     __tablename__ = "customer_segments"
 
     id = Column(Integer, primary_key=True, index=True, autoincrement=True)
+    workspace_id = Column(Integer, ForeignKey("workspaces.id"), nullable=False, index=True)
     customer_id = Column(Integer, ForeignKey("customers.id"), unique=True, nullable=False)
     r_score = Column(Integer, nullable=False)
     f_score = Column(Integer, nullable=False)
@@ -148,10 +175,12 @@ class CustomerSegment(Base):
 
     customer = relationship("Customer", back_populates="segment")
 
+
 class InventoryTransaction(Base):
     __tablename__ = "inventory_transactions"
 
     id = Column(Integer, primary_key=True, index=True, autoincrement=True)
+    workspace_id = Column(Integer, ForeignKey("workspaces.id"), nullable=False, index=True)
     product_id = Column(Integer, ForeignKey("products.id"), nullable=False, index=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=True, index=True)
     type = Column(String(20), nullable=False, index=True)  # IN, OUT, ADJUSTMENT
@@ -161,10 +190,12 @@ class InventoryTransaction(Base):
     note = Column(String(255), nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
 
+
 class PriceHistory(Base):
     __tablename__ = "price_history"
 
     id = Column(Integer, primary_key=True, index=True, autoincrement=True)
+    workspace_id = Column(Integer, ForeignKey("workspaces.id"), nullable=False, index=True)
     product_id = Column(Integer, ForeignKey("products.id"), nullable=False, index=True)
     old_price = Column(Numeric(15, 2), nullable=False)
     new_price = Column(Numeric(15, 2), nullable=False)
@@ -172,16 +203,19 @@ class PriceHistory(Base):
     reason = Column(String(255), nullable=True)
     changed_at = Column(DateTime, default=datetime.utcnow)
 
+
 class PromotionProduct(Base):
     __tablename__ = "promotion_products"
 
     promotion_id = Column(Integer, ForeignKey("promotions.id"), primary_key=True)
     product_id = Column(Integer, ForeignKey("products.id"), primary_key=True)
 
+
 class Promotion(Base):
     __tablename__ = "promotions"
 
     id = Column(Integer, primary_key=True, index=True, autoincrement=True)
+    workspace_id = Column(Integer, ForeignKey("workspaces.id"), nullable=False, index=True)
     name = Column(String(150), nullable=False)
     discount_type = Column(String(20), nullable=False)  # PERCENT, FIXED
     discount_value = Column(Numeric(15, 2), nullable=False)
@@ -196,11 +230,15 @@ class Promotion(Base):
 
     products = relationship("Product", secondary="promotion_products", back_populates="promotions")
 
+
 class Order(Base):
     __tablename__ = "orders"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "channel", "external_order_code", name="uq_orders_ws_channel_extcode"),
+    )
 
     id = Column(Integer, primary_key=True, index=True, autoincrement=True)
-    workspace_id = Column(Integer, default=1, nullable=False, index=True)
+    workspace_id = Column(Integer, ForeignKey("workspaces.id"), nullable=False, index=True)
     customer_id = Column(Integer, ForeignKey("customers.id"), nullable=False, index=True)
     staff_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     channel = Column(String(50), default="POS", index=True)
@@ -212,7 +250,7 @@ class Order(Base):
     shipping_fee_seller = Column(Numeric(18, 2), default=0)
     affiliate_fee = Column(Numeric(18, 2), default=0)
     net_profit = Column(Numeric(18, 2), nullable=True)
-    status = Column(String(30), default="Pending", index=True)  # Pending, Confirmed, Processing, Completed, Cancelled, Refunded
+    status = Column(String(30), default="Pending", index=True)
     order_date = Column(DateTime, default=datetime.utcnow, index=True)
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
@@ -221,6 +259,7 @@ class Order(Base):
     staff = relationship("User", back_populates="orders")
     items = relationship("OrderDetail", back_populates="order", cascade="all, delete-orphan")
     payments = relationship("Payment", back_populates="order", cascade="all, delete-orphan")
+
 
 class OrderDetail(Base):
     __tablename__ = "order_details"
@@ -240,6 +279,7 @@ class OrderDetail(Base):
     product = relationship("Product", back_populates="order_details")
     promotion = relationship("Promotion")
 
+
 class Payment(Base):
     __tablename__ = "payments"
 
@@ -253,9 +293,11 @@ class Payment(Base):
 
     order = relationship("Order", back_populates="payments")
 
+
 class RevenueDaily(Base):
     __tablename__ = "revenue_daily"
 
+    workspace_id = Column(Integer, ForeignKey("workspaces.id"), primary_key=True, index=True)
     date = Column(Date, primary_key=True)
     total_revenue = Column(Numeric(18, 2), default=0)
     total_profit = Column(Numeric(18, 2), default=0)
@@ -263,10 +305,12 @@ class RevenueDaily(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
+
 class Recommendation(Base):
     __tablename__ = "recommendations"
 
     id = Column(Integer, primary_key=True, index=True, autoincrement=True)
+    workspace_id = Column(Integer, ForeignKey("workspaces.id"), nullable=False, index=True)
     type = Column(String(30), nullable=False, index=True)  # Pricing, Promotion, Inventory, Customer
     target_type = Column(String(30), nullable=False)       # product, customer
     target_id = Column(Integer, nullable=False)
@@ -278,10 +322,12 @@ class Recommendation(Base):
     resolved_at = Column(DateTime, nullable=True)
     resolved_by = Column(Integer, ForeignKey("users.id"), nullable=True, index=True)
 
+
 class ActivityLog(Base):
     __tablename__ = "activity_logs"
 
     id = Column(Integer, primary_key=True, index=True, autoincrement=True)
+    workspace_id = Column(Integer, ForeignKey("workspaces.id"), nullable=False, index=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
     action = Column(String(100), nullable=False, index=True)
     subject_type = Column(String(50), nullable=True)
@@ -292,18 +338,25 @@ class ActivityLog(Base):
 
     user = relationship("User", back_populates="activity_logs")
 
+
 class SystemSetting(Base):
     __tablename__ = "system_settings"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "key", name="uq_system_settings_ws_key"),
+    )
 
+    workspace_id = Column(Integer, ForeignKey("workspaces.id"), primary_key=True, index=True)
     key = Column(String(100), primary_key=True)
     value = Column(JSON, nullable=False)
     updated_by = Column(Integer, nullable=True, index=True)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
+
 class Notification(Base):
     __tablename__ = "notifications"
 
     id = Column(Integer, primary_key=True, index=True, autoincrement=True)
+    workspace_id = Column(Integer, ForeignKey("workspaces.id"), nullable=False, index=True)
     type = Column(String(50), nullable=False, index=True)       # inventory, recommendation, order, customer
     severity = Column(String(20), default="info")               # info, success, warning, danger
     title = Column(String(255), nullable=False)
@@ -313,10 +366,12 @@ class Notification(Base):
     is_read = Column(Boolean, default=False, index=True)
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
 
+
 class ImportBatch(Base):
     __tablename__ = "import_batches"
 
     id = Column(Integer, primary_key=True, index=True, autoincrement=True)
+    workspace_id = Column(Integer, ForeignKey("workspaces.id"), nullable=False, index=True)
     user_id = Column(Integer, nullable=True, index=True)
     channel = Column(String(50), nullable=False, index=True)
     filename = Column(String(255), nullable=False)
@@ -329,9 +384,36 @@ class ImportBatch(Base):
     net_profit = Column(Numeric(18, 2), default=0)
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
 
+
 class RevokedToken(Base):
     __tablename__ = "revoked_tokens"
 
     jti = Column(String(64), primary_key=True)
     expires_at = Column(DateTime, nullable=True, index=True)
     revoked_at = Column(DateTime, default=datetime.utcnow)
+
+
+TENANT_SCOPED_MODELS = (
+    User,
+    Supplier,
+    Product,
+    Customer,
+    CustomerSegment,
+    InventoryTransaction,
+    PriceHistory,
+    Promotion,
+    Order,
+    RevenueDaily,
+    Recommendation,
+    ActivityLog,
+    SystemSetting,
+    Notification,
+    ImportBatch,
+)
+
+SHARED_OR_TENANT_MODELS = (
+    Category,
+    Brand,
+)
+
+register_tenant_guards(TENANT_SCOPED_MODELS, SHARED_OR_TENANT_MODELS)

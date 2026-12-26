@@ -208,7 +208,7 @@ export function ImportOrdersModal({ open, onClose, onSuccess, addToast }: Import
 
           <div>
             <label className="block text-xs font-semibold text-ink-700 mb-2">
-              2. Spreadsheet file (.xlsx, .xls, .csv)
+              2. Spreadsheet file (.xlsx, .csv)
             </label>
             <div
               onClick={() => fileInputRef.current?.click()}
@@ -217,7 +217,7 @@ export function ImportOrdersModal({ open, onClose, onSuccess, addToast }: Import
               <input
                 ref={fileInputRef}
                 type="file"
-                accept=".xlsx,.xls,.csv"
+                accept=".xlsx,.csv"
                 className="hidden"
                 onChange={(e) => setFile(e.target.files?.[0] || null)}
               />

@@ -79,12 +79,12 @@ export function ForecastPage({ addToast }: PageProps & { addToast?: (t: any) => 
         <Card padding="lg" hover>
           <div className="flex items-center gap-2 mb-3">
             <Info className="w-4 h-4 text-ink-400" />
-            <span className="text-sm font-medium text-ink-500">Confidence Range</span>
+            <span className="text-sm font-medium text-ink-500">Prediction Band</span>
           </div>
           <div className="text-2xl font-bold text-ink-900 mb-2">
             {loading ? '—' : `${formatCurrency(summary.low)} – ${formatCurrency(summary.high)}`}
           </div>
-          <div className="text-sm text-ink-500">90% confidence interval (1.645σ)</div>
+          <div className="text-sm text-ink-500">Walk-forward backtested prediction range</div>
         </Card>
 
         <Card padding="lg" hover>
@@ -122,7 +122,7 @@ export function ForecastPage({ addToast }: PageProps & { addToast?: (t: any) => 
       <Card padding="lg">
         <CardHeader
           title="Revenue Forecast Chart"
-          subtitle="Actual revenue (solid) and Moving Average forecast (dashed) with 90% confidence band"
+          subtitle="Zero-filled daily revenue (solid) and Seasonal EWMA forecast (dashed) with walk-forward prediction band"
         />
         {loading ? (
           <div className="h-[400px] flex flex-col items-center justify-center text-ink-400 gap-2">
@@ -146,7 +146,7 @@ export function ForecastPage({ addToast }: PageProps & { addToast?: (t: any) => 
           <div>
             <h3 className="text-sm font-semibold text-ink-900 mb-1">How this forecast works</h3>
             <p className="text-sm text-ink-500 leading-relaxed">
-              The forecast uses a Simple Moving Average (SMA) of daily sales from your historical revenue data combined with sample standard deviation to establish a 90% confidence interval. The confidence band broadens gradually over time to reflect increasing uncertainty in future projections.
+              The forecast builds a continuous calendar series (filling zero-order days with 0 revenue), fits an Exponentially Weighted Moving Average (EWMA) with Day-of-Week seasonality, and estimates prediction bands from 1-step-ahead walk-forward out-of-sample errors with lag-1 autocorrelation scaling over the cumulative horizon.
             </p>
           </div>
         </div>

@@ -6,8 +6,10 @@ from sqlalchemy.orm import Session
 from sqlalchemy import func, desc
 from app.models import (
     Recommendation, Product, Customer, CustomerSegment, Order, OrderDetail,
-    PriceHistory, InventoryTransaction, Promotion, PromotionProduct, Notification, User
+    PriceHistory, InventoryTransaction, Promotion, PromotionProduct, Notification, User, Workspace
 )
+from app.database import QUARANTINE_WORKSPACE_SLUG, QUARANTINE_WORKSPACE_PLAN
+from app.tenant import require_workspace_id, tenant_context
 
 class RecommendationEngine:
     """
@@ -18,14 +20,59 @@ class RecommendationEngine:
     """
 
     @classmethod
-    def generate_recommendations(cls, db: Session) -> dict:
+    def generate_for_all(cls, db: Session, workspace_id: Optional[int] = None) -> dict:
+        """
+        Background-job-safe entrypoint:
+        - If workspace_id is provided, generates recommendations strictly for that workspace.
+        - If workspace_id is None, iterates every active non-quarantined workspace sequentially
+          inside its own isolated tenant_context(ws.id).
+        """
+        if workspace_id is not None:
+            return cls._generate_for_workspace(db, int(workspace_id))
+
+        workspaces = (
+            db.query(Workspace)
+            .filter(
+                Workspace.slug != QUARANTINE_WORKSPACE_SLUG,
+                Workspace.plan != QUARANTINE_WORKSPACE_PLAN,
+            )
+            .order_by(Workspace.id.asc())
+            .all()
+        )
+        total_created = 0
+        per_workspace: dict[int, dict] = {}
+        for ws in workspaces:
+            res = cls._generate_for_workspace(db, int(ws.id))
+            per_workspace[int(ws.id)] = res
+            total_created += int(res.get("created", 0))
+        return {
+            "workspaces_processed": len(workspaces),
+            "created": total_created,
+            "per_workspace": per_workspace,
+        }
+
+    @classmethod
+    def generate_recommendations(cls, db: Session, workspace_id: Optional[int] = None) -> dict:
+        if workspace_id is None:
+            return cls.generate_for_all(db, workspace_id=None)
+        return cls._generate_for_workspace(db, int(workspace_id))
+
+    @classmethod
+    def _generate_for_workspace(cls, db: Session, ws_id: int) -> dict:
         now = datetime.utcnow()
         thirty_days_ago = now - timedelta(days=30)
 
+        with tenant_context(ws_id):
+            return cls._generate_for_workspace_scoped(db, ws_id, now, thirty_days_ago)
+
+    @classmethod
+    def _generate_for_workspace_scoped(cls, db: Session, ws_id: int, now: datetime, thirty_days_ago: datetime) -> dict:
         # Existing Pending recommendations set to prevent duplicate spam
         pending_keys = {
             (r.type.lower(), r.target_type.lower(), r.target_id)
-            for r in db.query(Recommendation).filter(Recommendation.status == "Pending").all()
+            for r in db.query(Recommendation).filter(
+                Recommendation.workspace_id == ws_id, Recommendation.status == "Pending"
+            ).all()
         }
 
         # Sales velocity in last 30 days
@@ -34,11 +81,11 @@ class RecommendationEngine:
                 OrderDetail.product_id,
                 func.sum(OrderDetail.quantity).label("sold_qty")
             ).join(Order, OrderDetail.order_id == Order.id)
-             .filter(Order.status == "Completed", Order.order_date >= thirty_days_ago)
+             .filter(Order.workspace_id == ws_id, Order.status == "Completed", Order.order_date >= thirty_days_ago)
              .group_by(OrderDetail.product_id).all()
         )
 
-        products = db.query(Product).filter(Product.status == "Active").all()
+        products = db.query(Product).filter(Product.workspace_id == ws_id, Product.status == "Active").all()
         created_count = 0
 
         # Rule 1: Critical Stockout Prevention (Inventory)
@@ -57,6 +104,7 @@ class RecommendationEngine:
                 continue
             restock_qty = max(int(p.reorder_level * 2), int(math.ceil(vel * 30)), 50)
             db.add(Recommendation(
+                workspace_id=ws_id,
                 type="Inventory",
                 target_type="product",
                 target_id=p.id,
@@ -87,6 +135,7 @@ class RecommendationEngine:
                 continue
             disc_pct = min(20, max(10, int(margin - 12)))
             db.add(Recommendation(
+                workspace_id=ws_id,
                 type="Promotion",
                 target_type="product",
                 target_id=p.id,
@@ -116,6 +165,7 @@ class RecommendationEngine:
             if key in pending_keys:
                 continue
             db.add(Recommendation(
+                workspace_id=ws_id,
                 type="Pricing",
                 target_type="product",
                 target_id=p.id,
@@ -131,7 +181,7 @@ class RecommendationEngine:
         # Rule 4: High-Value At-Risk Customer Retention (Customer)
         at_risk_customers = db.query(Customer, CustomerSegment)\
             .join(CustomerSegment, Customer.id == CustomerSegment.customer_id)\
-            .filter(CustomerSegment.segment_name == "At Risk")\
+            .filter(Customer.workspace_id == ws_id, CustomerSegment.workspace_id == ws_id, CustomerSegment.segment_name == "At Risk")\
             .order_by(desc(Customer.total_spending)).limit(2).all()
 
         for cust, seg in at_risk_customers:
@@ -141,6 +191,7 @@ class RecommendationEngine:
             days_absent = (now - cust.last_purchase_date).days if cust.last_purchase_date else 90
             spent_fmt = f"₫{int(float(cust.total_spending or 0)):,}"
             db.add(Recommendation(
+                workspace_id=ws_id,
                 type="Customer",
                 target_type="customer",
                 target_id=cust.id,
@@ -155,6 +206,7 @@ class RecommendationEngine:
 
         if created_count > 0:
             db.add(Notification(
+                workspace_id=ws_id,
                 type="recommendation",
                 severity="info",
                 title=f"Ledger scan generated {created_count} new optimization action(s)",
@@ -198,7 +250,8 @@ class RecommendationEngine:
                 payload = {"discount_percent": pct, "duration_days": 10}
 
         if action_type == "adjust_price" and rec.target_type == "product":
-            product = db.query(Product).filter(Product.id == rec.target_id).first()
+            ws_id = int(user.workspace_id or rec.workspace_id or 1)
+            product = db.query(Product).filter(Product.workspace_id == ws_id, Product.id == rec.target_id).first()
             if not product:
                 raise ValueError("Target product not found.")
             change_pct = float(payload.get("change_percent", 5))
@@ -210,6 +263,7 @@ class RecommendationEngine:
             product.current_price = new_price
             product.updated_at = now
             db.add(PriceHistory(
+                workspace_id=ws_id,
                 product_id=product.id,
                 old_price=old_price,
                 new_price=new_price,
@@ -220,7 +274,8 @@ class RecommendationEngine:
             execution_summary = f"Updated price of {product.name} from {int(old_price):,}₫ to {int(new_price):,}₫"
 
         elif action_type == "restock_inventory" and rec.target_type == "product":
-            product = db.query(Product).filter(Product.id == rec.target_id).first()
+            ws_id = int(user.workspace_id or rec.workspace_id or 1)
+            product = db.query(Product).filter(Product.workspace_id == ws_id, Product.id == rec.target_id).first()
             if not product:
                 raise ValueError("Target product not found.")
             qty = int(payload.get("quantity", 100))
@@ -229,6 +284,7 @@ class RecommendationEngine:
                 product.status = "Active"
             product.updated_at = now
             db.add(InventoryTransaction(
+                workspace_id=ws_id,
                 product_id=product.id,
                 user_id=user.id,
                 type="IN",
@@ -241,19 +297,21 @@ class RecommendationEngine:
             execution_summary = f"Restocked +{qty} units for {product.name} (New stock: {product.stock_quantity})"
 
         elif action_type in ("create_promotion", "winback_promotion"):
+            ws_id = int(user.workspace_id or rec.workspace_id or 1)
             disc_pct = float(payload.get("discount_percent", 15))
             duration = int(payload.get("duration_days", 14))
             if rec.target_type == "product":
-                prod = db.query(Product).filter(Product.id == rec.target_id).first()
+                prod = db.query(Product).filter(Product.workspace_id == ws_id, Product.id == rec.target_id).first()
                 promo_name = f"Clearance {int(disc_pct)}% - {prod.name if prod else f'SKU #{rec.target_id}'}"[:145]
                 target_pids = [prod.id] if prod else []
             else:
-                cust = db.query(Customer).filter(Customer.id == rec.target_id).first()
+                cust = db.query(Customer).filter(Customer.workspace_id == ws_id, Customer.id == rec.target_id).first()
                 promo_name = f"VIP Win-Back {int(disc_pct)}% ({cust.name if cust else f'Cust #{rec.target_id}'})"[:145]
-                top_prods = db.query(Product.id).filter(Product.status == "Active").limit(5).all()
+                top_prods = db.query(Product.id).filter(Product.workspace_id == ws_id, Product.status == "Active").limit(5).all()
                 target_pids = [tp.id for tp in top_prods]
 
             promo = Promotion(
+                workspace_id=ws_id,
                 name=promo_name,
                 discount_type="PERCENT",
                 discount_value=disc_pct,
@@ -291,6 +349,7 @@ class RecommendationEngine:
             func.coalesce(func.sum(OrderDetail.profit), 0),
         ).join(Order, OrderDetail.order_id == Order.id)\
          .filter(
+             Order.workspace_id == rec.workspace_id,
              OrderDetail.product_id == rec.target_id,
              Order.status == "Completed",
              Order.order_date >= before_start,
@@ -302,6 +361,7 @@ class RecommendationEngine:
             func.coalesce(func.sum(OrderDetail.profit), 0),
         ).join(Order, OrderDetail.order_id == Order.id)\
          .filter(
+             Order.workspace_id == rec.workspace_id,
              OrderDetail.product_id == rec.target_id,
              Order.status == "Completed",
              Order.order_date > rec.resolved_at,

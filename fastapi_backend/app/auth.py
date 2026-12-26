@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.database import get_db
 from app.models import User, RevokedToken
+from app.tenant import unscoped_tenant_context, set_current_workspace
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/login", auto_error=False)
 
@@ -41,7 +42,7 @@ def revoke_token(token: str, db: Session) -> None:
     except JWTError:
         pass
 
-def get_current_user(token: Optional[str] = Depends(oauth2_scheme), db: Session = Depends(get_db)) -> User:
+async def get_current_user(token: Optional[str] = Depends(oauth2_scheme), db: Session = Depends(get_db)) -> User:
     credentials_exception = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Unauthenticated",
@@ -64,9 +65,16 @@ def get_current_user(token: Optional[str] = Depends(oauth2_scheme), db: Session 
         if revoked:
             raise credentials_exception
 
-    user = db.query(User).filter(User.id == user_id).first()
-    if user is None:
-        raise credentials_exception
-    if user.status != "Active":
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is suspended")
+    with unscoped_tenant_context():
+        user = db.query(User).filter(User.id == user_id).first()
+        if user is None:
+            raise credentials_exception
+        if user.status != "Active":
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is suspended")
+        # Force-load role while unscoped so downstream permission checks never trigger lazy load issues
+        _ = user.role
+
+    ws_id = int(user.workspace_id or 1)
+    db.info["workspace_id"] = ws_id
+    set_current_workspace(ws_id)
     return user

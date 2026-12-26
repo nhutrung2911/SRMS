@@ -8,6 +8,7 @@ from app.models import Recommendation, Product, Customer, User
 from app.permissions import require_permission
 from app.services.activity_logger import ActivityLogger
 from app.services.recommendation_engine import RecommendationEngine
+from app.tenant import require_workspace_id
 
 router = APIRouter(prefix="/api/recommendations", tags=["Recommendations"])
 
@@ -17,12 +18,15 @@ def list_recommendations(
     current_user: User = Depends(require_permission("recommendations.view")),
     db: Session = Depends(get_db)
 ):
+    ws_id = require_workspace_id(current_user)
     # Ensure fresh recommendations exist if none are pending
-    pending_cnt = db.query(Recommendation).filter(Recommendation.status == "Pending").count()
+    pending_cnt = db.query(Recommendation).filter(
+        Recommendation.workspace_id == ws_id, Recommendation.status == "Pending"
+    ).count()
     if auto_scan and pending_cnt == 0:
-        RecommendationEngine.generate_recommendations(db)
+        RecommendationEngine.generate_recommendations(db, workspace_id=ws_id)
 
-    recs = db.query(Recommendation).order_by(desc(Recommendation.id)).all()
+    recs = db.query(Recommendation).filter(Recommendation.workspace_id == ws_id).order_by(desc(Recommendation.id)).all()
 
     # Preload referenced products and customers in bulk (avoiding N+1)
     prod_ids = {r.target_id for r in recs if r.target_type == "product"}
@@ -101,9 +105,10 @@ def scan_and_generate_recommendations(
     current_user: User = Depends(require_permission("recommendations.action")),
     db: Session = Depends(get_db)
 ):
+    ws_id = require_workspace_id(current_user)
     from app.services.rfm_service import RfmService
-    rfm_stats = RfmService.recompute_all(db)
-    rec_stats = RecommendationEngine.generate_recommendations(db)
+    rfm_stats = RfmService.recompute_all(db, workspace_id=ws_id)
+    rec_stats = RecommendationEngine.generate_recommendations(db, workspace_id=ws_id)
 
     ActivityLogger.log(
         db=db,
@@ -127,7 +132,8 @@ def apply_recommendation(
     current_user: User = Depends(require_permission("recommendations.action")),
     db: Session = Depends(get_db)
 ):
-    rec = db.query(Recommendation).filter(Recommendation.id == rec_id).first()
+    ws_id = require_workspace_id(current_user)
+    rec = db.query(Recommendation).filter(Recommendation.workspace_id == ws_id, Recommendation.id == rec_id).first()
     if not rec:
         raise HTTPException(status_code=404, detail="Recommendation not found.")
     if rec.status != "Pending":
@@ -166,7 +172,8 @@ def dismiss_recommendation(
     current_user: User = Depends(require_permission("recommendations.action")),
     db: Session = Depends(get_db)
 ):
-    rec = db.query(Recommendation).filter(Recommendation.id == rec_id).first()
+    ws_id = require_workspace_id(current_user)
+    rec = db.query(Recommendation).filter(Recommendation.workspace_id == ws_id, Recommendation.id == rec_id).first()
     if not rec:
         raise HTTPException(status_code=404, detail="Recommendation not found.")
     if rec.status != "Pending":

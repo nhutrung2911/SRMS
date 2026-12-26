@@ -140,8 +140,11 @@ def get_customer_analytics(
             "share": share
         })
 
-    # RFM averages
-    avg_rec = db.query(func.avg(func.datediff(func.now(), Customer.last_purchase_date))).scalar()
+    # RFM averages (dialect-portable across MySQL & SQLite)
+    now_dt = datetime.utcnow()
+    lp_rows = db.query(Customer.last_purchase_date).filter(Customer.last_purchase_date.isnot(None)).all()
+    rec_days = [max(0, (now_dt - r[0]).days) for r in lp_rows if r[0]]
+    avg_rec = (sum(rec_days) / len(rec_days)) if rec_days else 0.0
     avg_freq = db.query(func.avg(Customer.total_orders)).scalar()
     avg_mon = db.query(func.avg(Customer.total_spending)).scalar()
 
@@ -353,23 +356,27 @@ def get_revenue_analytics(
         }
     ]
 
-    # Monthly trend
-    monthly_rows = db.query(
-        func.date_format(RevenueDaily.date, "%Y-%m").label("period_month"),
-        func.sum(RevenueDaily.total_revenue).label("revenue"),
-        func.sum(RevenueDaily.total_profit).label("profit"),
-        func.sum(RevenueDaily.total_orders).label("orders")
-    ).group_by("period_month").order_by("period_month").all()
+    # Monthly trend (dialect-portable across MySQL & SQLite)
+    daily_all = db.query(RevenueDaily).order_by(RevenueDaily.date.asc()).all()
+    month_buckets: dict[str, list[float]] = {}
+    for rd in daily_all:
+        ym = rd.date.strftime("%Y-%m")
+        if ym not in month_buckets:
+            month_buckets[ym] = [0.0, 0.0, 0]
+        month_buckets[ym][0] += float(rd.total_revenue or 0)
+        month_buckets[ym][1] += float(rd.total_profit or 0)
+        month_buckets[ym][2] += int(rd.total_orders or 0)
 
     monthly_trend = []
-    for m in monthly_rows:
-        dt = datetime.strptime(m[0], "%Y-%m")
+    for ym in sorted(month_buckets.keys()):
+        dt = datetime.strptime(ym, "%Y-%m")
+        rev_v, prof_v, ord_v = month_buckets[ym]
         monthly_trend.append({
             "label": dt.strftime("%b %y"),
-            "year_month": m[0],
-            "revenue": float(m[1]),
-            "profit": float(m[2]),
-            "orders": int(m[3])
+            "year_month": ym,
+            "revenue": rev_v,
+            "profit": prof_v,
+            "orders": int(ord_v)
         })
 
     # Category revenue

@@ -1,4 +1,4 @@
-from typing import Optional, List, Any
+from typing import Optional, List, Any, Literal
 from datetime import datetime
 from pydantic import BaseModel, Field
 
@@ -55,8 +55,10 @@ class OrderCreateRequest(BaseModel):
     payment_method: str = "Cash"
     items: List[OrderItemCreate] = Field(..., min_length=1, max_length=100)
 
+OrderStatus = Literal["Pending", "Processing", "Completed", "Cancelled", "Refunded"]
+
 class OrderUpdateRequest(BaseModel):
-    status: str
+    status: OrderStatus
 
 # Inventory Adjustment Schema
 class InventoryAdjustRequest(BaseModel):

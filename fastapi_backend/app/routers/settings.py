@@ -7,6 +7,7 @@ from app.database import get_db
 from app.models import SystemSetting, Workspace, Product, Order, Customer, Recommendation, User
 from app.permissions import require_permission
 from app.services.activity_logger import ActivityLogger
+from app.tenant import require_workspace_id
 
 router = APIRouter(prefix="/api/settings", tags=["Settings"])
 
@@ -46,12 +47,13 @@ DEFAULT_WORKSPACE_SETTINGS = {
     },
 }
 
-def _settings_key_for_ws(ws_id: int) -> str:
-    return "workspace" if ws_id == 1 else f"workspace:{ws_id}"
 
-def _load_merged_settings(db: Session, ws_id: int = 1) -> tuple[dict, SystemSetting | None]:
-    key = _settings_key_for_ws(ws_id)
-    row = db.query(SystemSetting).filter(SystemSetting.key == key).first()
+def _load_merged_settings(db: Session, ws_id: int) -> tuple[dict, SystemSetting | None]:
+    row = (
+        db.query(SystemSetting)
+        .filter(SystemSetting.workspace_id == ws_id, SystemSetting.key == "workspace")
+        .first()
+    )
     ws = db.query(Workspace).filter(Workspace.id == ws_id).first()
     stored = row.value if row and isinstance(row.value, dict) else {}
     default_general = {
@@ -69,39 +71,44 @@ def _load_merged_settings(db: Session, ws_id: int = 1) -> tuple[dict, SystemSett
         merged["general"]["companyName"] = ws.name
     return merged, row
 
+
+def _sanitize_settings_response(merged: dict) -> dict:
+    """
+    NEVER return geminiApiKey or telegramBotToken (not even masked) in API responses.
+    Only return boolean configured flags + non-secret telegramChatId.
+    """
+    integ = merged.get("integrations") or {}
+    return {
+        "general": merged["general"],
+        "notifications": merged["notifications"],
+        "channels": merged["channels"],
+        "payment": merged["payment"],
+        "integrations": {
+            "geminiApiKeyConfigured": bool(str(integ.get("geminiApiKey") or "").strip()),
+            "telegramBotTokenConfigured": bool(str(integ.get("telegramBotToken") or "").strip()),
+            "telegramChatId": str(integ.get("telegramChatId") or ""),
+        },
+    }
+
+
 @router.get("/vietqr-config")
 def get_vietqr_config(
     current_user: User = Depends(require_permission("orders.view")),
     db: Session = Depends(get_db)
 ):
-    """Non-sensitive VietQR bank details accessible to Staff/Manager/Admin when checking out orders."""
-    merged, _ = _load_merged_settings(db, current_user.workspace_id or 1)
+    ws_id = require_workspace_id(current_user)
+    merged, _ = _load_merged_settings(db, ws_id)
     return merged["payment"]
 
-def _mask_secret(val: str) -> str:
-    s = (val or "").strip()
-    if not s:
-        return ""
-    if len(s) <= 6:
-        return "••••••••"
-    return f"••••••••{s[-4:]}"
 
 @router.get("")
 def get_settings(
     current_user: User = Depends(require_permission("system.manage")),
     db: Session = Depends(get_db)
 ):
-    ws_id = current_user.workspace_id or 1
+    ws_id = require_workspace_id(current_user)
     merged, row = _load_merged_settings(db, ws_id)
-    # Never expose plaintext API keys or bot tokens in GET responses
-    safe_settings = {
-        **merged,
-        "integrations": {
-            "geminiApiKey": _mask_secret(merged["integrations"].get("geminiApiKey", "")),
-            "telegramBotToken": _mask_secret(merged["integrations"].get("telegramBotToken", "")),
-            "telegramChatId": merged["integrations"].get("telegramChatId", ""),
-        }
-    }
+    safe_settings = _sanitize_settings_response(merged)
 
     today = date.today()
     month_start = datetime(today.year, today.month, 1)
@@ -109,7 +116,7 @@ def get_settings(
     orders_total = db.query(func.count(Order.id)).filter(Order.workspace_id == ws_id).scalar() or 0
     orders_month = db.query(func.count(Order.id)).filter(Order.workspace_id == ws_id, Order.order_date >= month_start).scalar() or 0
     customers_cnt = db.query(func.count(Customer.id)).filter(Customer.workspace_id == ws_id).scalar() or 0
-    recs_total = db.query(func.count(Recommendation.id)).scalar() or 0
+    recs_total = db.query(func.count(Recommendation.id)).filter(Recommendation.workspace_id == ws_id).scalar() or 0
     users_cnt = db.query(func.count(User.id)).filter(User.workspace_id == ws_id).scalar() or 0
 
     return {
@@ -125,6 +132,7 @@ def get_settings(
         }
     }
 
+
 @router.put("")
 def update_settings(
     payload: dict,
@@ -132,25 +140,34 @@ def update_settings(
     db: Session = Depends(get_db)
 ):
     now = datetime.utcnow()
-    ws_id = current_user.workspace_id or 1
+    ws_id = require_workspace_id(current_user)
     merged, row = _load_merged_settings(db, ws_id)
 
-    incoming_int = payload.get("integrations", {})
+    incoming_int = payload.get("integrations") or {}
     cleaned_int = {**merged["integrations"]}
-    for secret_k in ("geminiApiKey", "telegramBotToken"):
-        if secret_k in incoming_int:
+    secret_changes = []
+
+    for secret_k, clear_flag in (
+        ("geminiApiKey", "clearGeminiApiKey"),
+        ("telegramBotToken", "clearTelegramBotToken"),
+    ):
+        if incoming_int.get(clear_flag) is True:
+            cleaned_int[secret_k] = ""
+            secret_changes.append(f"{secret_k}:cleared")
+        elif secret_k in incoming_int:
             val = str(incoming_int[secret_k] or "").strip()
-            # Keep existing stored secret if client sent back the masked placeholder
-            if not val.startswith("••••••••"):
+            if val and not val.startswith("••••••••"):
                 cleaned_int[secret_k] = val
+                secret_changes.append(f"{secret_k}:updated")
+
     if "telegramChatId" in incoming_int:
         cleaned_int["telegramChatId"] = str(incoming_int["telegramChatId"] or "").strip()
 
     updated_val = {
-        "general": {**merged["general"], **payload.get("general", {})},
-        "notifications": {**merged["notifications"], **payload.get("notifications", {})},
-        "channels": {**merged["channels"], **payload.get("channels", {})},
-        "payment": {**merged["payment"], **payload.get("payment", {})},
+        "general": {**merged["general"], **(payload.get("general") or {})},
+        "notifications": {**merged["notifications"], **(payload.get("notifications") or {})},
+        "channels": {**merged["channels"], **(payload.get("channels") or {})},
+        "payment": {**merged["payment"], **(payload.get("payment") or {})},
         "integrations": cleaned_int,
     }
 
@@ -167,46 +184,49 @@ def update_settings(
         row.updated_at = now
     else:
         db.add(SystemSetting(
-            key=_settings_key_for_ws(ws_id),
+            workspace_id=ws_id,
+            key="workspace",
             value=updated_val,
             updated_by=current_user.id,
             updated_at=now,
         ))
     db.commit()
 
-    safe_return = {
-        **updated_val,
-        "integrations": {
-            "geminiApiKey": _mask_secret(cleaned_int.get("geminiApiKey", "")),
-            "telegramBotToken": _mask_secret(cleaned_int.get("telegramBotToken", "")),
-            "telegramChatId": cleaned_int.get("telegramChatId", ""),
-        },
-    }
-
+    changed_sections = [k for k in ("general", "notifications", "channels", "payment", "integrations") if k in payload]
     ActivityLogger.log(
         db=db,
         user_id=current_user.id,
+        workspace_id=ws_id,
         action="settings.updated",
-        subject_type="system",
-        subject_id=None,
-        description="Updated workspace configuration, VietQR & integration settings",
-        metadata={"companyName": updated_val["general"].get("companyName")}
+        subject_type="settings",
+        subject_id=ws_id,
+        description=f"Updated workspace settings sections: {', '.join(changed_sections) or 'workspace'}",
+        metadata={
+            "sections": changed_sections,
+            "companyName": updated_val["general"].get("companyName"),
+            "secret_events": secret_changes,
+        },
     )
 
-    return {"message": "Settings saved to database successfully", "settings": safe_return}
+    return {
+        "message": "Settings saved to database successfully",
+        "settings": _sanitize_settings_response(updated_val),
+    }
+
 
 @router.post("/test-telegram")
 def test_telegram_alert(
     current_user: User = Depends(require_permission("system.manage")),
     db: Session = Depends(get_db)
 ):
-    merged, _ = _load_merged_settings(db, current_user.workspace_id or 1)
+    ws_id = require_workspace_id(current_user)
+    merged, _ = _load_merged_settings(db, ws_id)
     token = merged["integrations"].get("telegramBotToken", "").strip()
     chat_id = merged["integrations"].get("telegramChatId", "").strip()
     if not token or not chat_id:
         raise HTTPException(status_code=422, detail="Please enter both Telegram Bot Token and Chat ID first.")
 
-    text_msg = f"🚀 SRMS Alert Connected!\nStore: {merged['general'].get('companyName')}\nTested by: {current_user.name}"
+    text_msg = f"SRMS Alert Connected!\nStore: {merged['general'].get('companyName')}\nTested by: {current_user.name}"
     try:
         with httpx.Client(timeout=8.0) as client:
             resp = client.post(

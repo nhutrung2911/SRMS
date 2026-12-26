@@ -15,6 +15,8 @@ services:
         value: "true"
       - key: SECRET_KEY
         generateValue: true
+      - key: TRUSTED_PROXY_HOPS
+        value: "1"
       - key: ALLOWED_ORIGINS
         sync: false
       - key: DB_HOST
