@@ -25,6 +25,44 @@ def download_import_template(
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
 
+SUPPORTED_EXTENSIONS = (".xlsx", ".csv")
+UPLOAD_CHUNK_BYTES = 64 * 1024  # 64 KB streaming chunks
+
+
+def _validate_filename(filename: str | None) -> str:
+    if not filename:
+        raise HTTPException(status_code=422, detail="Only .xlsx or .csv files are supported.")
+    lower = filename.lower()
+    if lower.endswith(".xls"):
+        raise HTTPException(
+            status_code=422,
+            detail="Legacy .xls files are not supported. Please save your spreadsheet as .xlsx or .csv.",
+        )
+    if not lower.endswith(SUPPORTED_EXTENSIONS):
+        raise HTTPException(status_code=422, detail="Only .xlsx or .csv files are supported.")
+    return filename
+
+
+async def _read_upload_bounded(file: UploadFile, max_bytes: int) -> bytes:
+    """
+    Reads an uploaded file in fixed-size chunks and aborts immediately with HTTP 413
+    the moment cumulative bytes exceed max_bytes, preventing unbounded RAM exhaustion.
+    """
+    buf = bytearray()
+    while True:
+        chunk = await file.read(UPLOAD_CHUNK_BYTES)
+        if not chunk:
+            break
+        if len(buf) + len(chunk) > max_bytes:
+            limit_mb = max(1, max_bytes // (1024 * 1024))
+            raise HTTPException(
+                status_code=413,
+                detail=f"File exceeds maximum allowed size ({limit_mb} MB).",
+            )
+        buf.extend(chunk)
+    return bytes(buf)
+
+
 @router.post("/preview")
 async def preview_import(
     file: UploadFile = File(...),
@@ -32,17 +70,15 @@ async def preview_import(
     current_user: User = Depends(require_permission("orders.import")),
     db: Session = Depends(get_db),
 ):
-    if not file.filename or not file.filename.lower().endswith((".xlsx", ".xls", ".csv")):
-        raise HTTPException(status_code=422, detail="Only .xlsx, .xls, or .csv files are supported.")
-    data = await file.read()
-    if len(data) > settings.MAX_UPLOAD_BYTES:
-        raise HTTPException(status_code=413, detail=f"File exceeds maximum allowed size ({settings.MAX_UPLOAD_BYTES // (1024 * 1024)} MB).")
+    fname = _validate_filename(file.filename)
+    data = await _read_upload_bounded(file, settings.MAX_UPLOAD_BYTES)
     try:
         ws_id = require_workspace_id(current_user)
-        parsed = OmnichannelImportService.parse_file(db, data, file.filename, channel, workspace_id=ws_id)
+        parsed = OmnichannelImportService.parse_file(db, data, fname, channel, workspace_id=ws_id)
         return {"summary": parsed["summary"], "preview": parsed["preview"]}
     except Exception as exc:
         raise HTTPException(status_code=422, detail=f"Could not parse file: {str(exc)}")
+
 
 @router.post("/commit", status_code=201)
 async def commit_import(
@@ -51,13 +87,10 @@ async def commit_import(
     current_user: User = Depends(require_permission("orders.import")),
     db: Session = Depends(get_db),
 ):
-    if not file.filename or not file.filename.lower().endswith((".xlsx", ".xls", ".csv")):
-        raise HTTPException(status_code=422, detail="Only .xlsx, .xls, or .csv files are supported.")
-    data = await file.read()
-    if len(data) > settings.MAX_UPLOAD_BYTES:
-        raise HTTPException(status_code=413, detail=f"File exceeds maximum allowed size ({settings.MAX_UPLOAD_BYTES // (1024 * 1024)} MB).")
+    fname = _validate_filename(file.filename)
+    data = await _read_upload_bounded(file, settings.MAX_UPLOAD_BYTES)
     try:
-        result = OmnichannelImportService.commit_import(db, data, file.filename, channel, current_user)
+        result = OmnichannelImportService.commit_import(db, data, fname, channel, current_user)
     except Exception as exc:
         db.rollback()
         raise HTTPException(status_code=422, detail=f"Import failed: {str(exc)}")

@@ -233,6 +233,9 @@ class Promotion(Base):
 
 class Order(Base):
     __tablename__ = "orders"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "channel", "external_order_code", name="uq_orders_ws_channel_extcode"),
+    )
 
     id = Column(Integer, primary_key=True, index=True, autoincrement=True)
     workspace_id = Column(Integer, ForeignKey("workspaces.id"), nullable=False, index=True)

@@ -17,6 +17,30 @@ from app.tenant import require_workspace_id
 
 router = APIRouter(prefix="/api", tags=["Orders"])
 
+ALLOWED_ORDER_TRANSITIONS: dict[str, set[str]] = {
+    "Pending": {"Processing", "Completed", "Cancelled"},
+    "Processing": {"Completed", "Cancelled"},
+    "Completed": {"Refunded"},
+    "Cancelled": set(),
+    "Refunded": set(),
+}
+
+
+def _resolve_order_net_profit(order: Order) -> float:
+    """
+    Returns the order's realized net profit after marketplace fees.
+    Falls back to sum(OrderDetail.profit) minus order-level fees only for legacy rows where net_profit is NULL.
+    """
+    if order.net_profit is not None:
+        return float(order.net_profit)
+    gross_profit = sum(float(it.profit or 0) for it in order.items)
+    fees = (
+        float(order.platform_fee or 0)
+        + float(order.shipping_fee_seller or 0)
+        + float(order.affiliate_fee or 0)
+    )
+    return gross_profit - fees
+
 @router.get("/orders")
 def list_orders(
     page: int = Query(1, ge=1),
@@ -227,6 +251,8 @@ def create_order(
             "profit": item_profit
         })
 
+    net_profit = sum(float(it["profit"]) for it in items_to_create)
+
     order = Order(
         workspace_id=ws_id,
         customer_id=customer.id,
@@ -234,6 +260,10 @@ def create_order(
         total_amount=total_amount,
         discount_amount=total_discount,
         final_amount=final_amount,
+        platform_fee=0,
+        shipping_fee_seller=0,
+        affiliate_fee=0,
+        net_profit=net_profit,
         status="Pending",
         order_date=now,
         created_at=now,
@@ -287,19 +317,27 @@ def update_order_status(
                 detail="Forbidden. You do not have permission to update order status."
             )
 
+    allowed_targets = ALLOWED_ORDER_TRANSITIONS.get(old_status, set())
+    if new_status not in allowed_targets:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Invalid order status transition from '{old_status}' to '{new_status}'.",
+        )
+
     now = datetime.utcnow()
     order_day = order.order_date.date() if order.order_date else date.today()
     needs_rfm_recompute = False
 
     try:
-        if new_status == "Completed" and old_status != "Completed":
-            total_profit = 0.0
+        if new_status == "Completed" and old_status in ("Pending", "Processing"):
             for item in order.items:
-                product = db.query(Product).filter(Product.id == item.product_id).with_for_update().first()
-                if product.stock_quantity < item.quantity:
+                product = db.query(Product).filter(Product.workspace_id == ws_id, Product.id == item.product_id).with_for_update().first()
+                if not product or product.stock_quantity < item.quantity:
+                    avail = product.stock_quantity if product else 0
+                    pname = product.name if product else f"#{item.product_id}"
                     raise HTTPException(
                         status_code=422,
-                        detail=f"Insufficient stock for product: {product.name}. Requested: {item.quantity}, Available: {product.stock_quantity}"
+                        detail=f"Insufficient stock for product: {pname}. Requested: {item.quantity}, Available: {avail}"
                     )
 
                 product.stock_quantity -= item.quantity
@@ -329,7 +367,15 @@ def update_order_status(
                     note=f"Order {order.id} completed",
                     created_at=now
                 ))
-                total_profit += float(item.profit or 0)
+
+            order_profit = _resolve_order_net_profit(order)
+            if order.net_profit is None:
+                order.net_profit = order_profit
+
+            for pay in order.payments:
+                if pay.status == "Unpaid":
+                    pay.status = "Paid"
+                    pay.paid_at = now
 
             cust = db.query(Customer).filter(Customer.workspace_id == ws_id, Customer.id == order.customer_id).first()
             if cust:
@@ -343,7 +389,7 @@ def update_order_status(
             ).first()
             if daily:
                 daily.total_revenue = float(daily.total_revenue or 0) + float(order.final_amount)
-                daily.total_profit = float(daily.total_profit or 0) + total_profit
+                daily.total_profit = float(daily.total_profit or 0) + order_profit
                 daily.total_orders = (daily.total_orders or 0) + 1
                 daily.updated_at = now
             else:
@@ -351,19 +397,19 @@ def update_order_status(
                     workspace_id=ws_id,
                     date=order_day,
                     total_revenue=float(order.final_amount),
-                    total_profit=total_profit,
+                    total_profit=order_profit,
                     total_orders=1,
                     created_at=now,
                     updated_at=now
                 ))
 
-        if new_status == "Refunded" and old_status == "Completed":
-            total_profit = 0.0
+        elif new_status == "Refunded" and old_status == "Completed":
             for item in order.items:
-                product = db.query(Product).filter(Product.workspace_id == ws_id, Product.id == item.product_id).first()
-                product.stock_quantity += item.quantity
-                if product.status == "Out of Stock" and product.stock_quantity > 0:
-                    product.status = "Active"
+                product = db.query(Product).filter(Product.workspace_id == ws_id, Product.id == item.product_id).with_for_update().first()
+                if product:
+                    product.stock_quantity += item.quantity
+                    if product.status == "Out of Stock" and product.stock_quantity > 0:
+                        product.status = "Active"
 
                 db.add(InventoryTransaction(
                     workspace_id=ws_id,
@@ -376,7 +422,11 @@ def update_order_status(
                     note=f"Order {order.id} refunded - Restock",
                     created_at=now
                 ))
-                total_profit += float(item.profit or 0)
+
+            order_profit = _resolve_order_net_profit(order)
+
+            for pay in order.payments:
+                pay.status = "Refunded"
 
             cust = db.query(Customer).filter(Customer.workspace_id == ws_id, Customer.id == order.customer_id).first()
             if cust:
@@ -389,7 +439,7 @@ def update_order_status(
             ).first()
             if daily:
                 daily.total_revenue = float(daily.total_revenue or 0) - float(order.final_amount)
-                daily.total_profit = float(daily.total_profit or 0) - total_profit
+                daily.total_profit = float(daily.total_profit or 0) - order_profit
                 daily.total_orders = max(0, (daily.total_orders or 0) - 1)
                 daily.updated_at = now
 

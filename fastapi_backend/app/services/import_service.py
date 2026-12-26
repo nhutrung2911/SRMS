@@ -3,6 +3,7 @@ import re
 from datetime import datetime, timedelta
 from typing import Dict, List, Any, Optional, Tuple
 import pandas as pd
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from app.models import (
     Order, OrderDetail, Payment, Product, Customer, Category,
@@ -163,11 +164,15 @@ class OmnichannelImportService:
     @staticmethod
     def _read_dataframe(file_bytes: bytes, filename: str) -> pd.DataFrame:
         lower = filename.lower()
+        if lower.endswith(".xls"):
+            raise ValueError("Legacy .xls files are not supported. Please convert the file to .xlsx or .csv.")
         if lower.endswith(".csv"):
             try:
                 return pd.read_csv(io.BytesIO(file_bytes), encoding="utf-8-sig")
             except UnicodeDecodeError:
                 return pd.read_csv(io.BytesIO(file_bytes), encoding="latin1")
+        if not lower.endswith(".xlsx"):
+            raise ValueError("Unsupported file format. Only .xlsx and .csv are accepted.")
         return pd.read_excel(io.BytesIO(file_bytes), engine="openpyxl")
 
     @staticmethod
@@ -335,28 +340,16 @@ class OmnichannelImportService:
 
         new_orders = [o for o in parsed_orders if not o["is_duplicate"]]
         dup_count = len(parsed_orders) - len(new_orders)
-        loss_orders = [o for o in new_orders if o["is_loss"]]
-
-        summary = {
-            "channel": channel_name,
-            "filename": filename,
-            "total_rows": int(len(df)),
-            "unique_orders": len(parsed_orders),
-            "new_orders": len(new_orders),
-            "skipped_duplicates": dup_count,
-            "error_rows": error_rows,
-            "loss_making_orders": len(loss_orders),
-            "gross_revenue": round(sum(o["total_amount"] for o in new_orders)),
-            "total_discount": round(sum(o["discount_amount"] for o in new_orders)),
-            "net_revenue": round(sum(o["final_amount"] for o in new_orders)),
-            "total_cogs": round(sum(o["cogs"] for o in new_orders)),
-            "platform_fee": round(sum(o["platform_fee"] for o in new_orders)),
-            "shipping_fee_seller": round(sum(o["shipping_fee_seller"] for o in new_orders)),
-            "affiliate_fee": round(sum(o["affiliate_fee"] for o in new_orders)),
-            "total_fees": round(sum(o["total_fees"] for o in new_orders)),
-            "true_net_profit": round(sum(o["net_profit"] for o in new_orders)),
-            "warnings": warnings,
-        }
+        summary = cls._build_financial_summary(
+            channel_name=channel_name,
+            filename=filename,
+            total_rows=int(len(df)),
+            unique_orders=len(parsed_orders),
+            active_orders=new_orders,
+            skipped_duplicates=dup_count,
+            error_rows=error_rows,
+            warnings=warnings,
+        )
 
         preview_rows = [
             {
@@ -376,6 +369,59 @@ class OmnichannelImportService:
         ]
 
         return {"summary": summary, "preview": preview_rows, "parsed_orders": parsed_orders}
+
+    @staticmethod
+    def _build_financial_summary(
+        *,
+        channel_name: str,
+        filename: str,
+        total_rows: int,
+        unique_orders: int,
+        active_orders: List[Dict[str, Any]],
+        skipped_duplicates: int,
+        error_rows: int,
+        warnings: List[str],
+    ) -> Dict[str, Any]:
+        """
+        BR01: Realized revenue, fees, and True Net Profit are recognized strictly on Completed orders.
+        Pending, Processing, Cancelled, and Refunded orders are imported for operational tracking
+        but excluded from realized financial totals (matching RevenueDaily).
+        """
+        completed_orders = [o for o in active_orders if o["status"] == "Completed"]
+        non_completed_orders = [o for o in active_orders if o["status"] != "Completed"]
+        loss_orders = [o for o in completed_orders if o["is_loss"]]
+
+        out_warnings = list(warnings)
+        if non_completed_orders:
+            note = (
+                f"{len(non_completed_orders)} non-completed order(s) (Pending/Processing/Cancelled/Refunded) "
+                "are excluded from realized True Net Profit & Revenue totals (BR01)."
+            )
+            if note not in out_warnings:
+                out_warnings.append(note)
+
+        return {
+            "channel": channel_name,
+            "filename": filename,
+            "total_rows": total_rows,
+            "unique_orders": unique_orders,
+            "new_orders": len(active_orders),
+            "completed_orders": len(completed_orders),
+            "non_completed_orders": len(non_completed_orders),
+            "skipped_duplicates": skipped_duplicates,
+            "error_rows": error_rows,
+            "loss_making_orders": len(loss_orders),
+            "gross_revenue": round(sum(o["total_amount"] for o in completed_orders)),
+            "total_discount": round(sum(o["discount_amount"] for o in completed_orders)),
+            "net_revenue": round(sum(o["final_amount"] for o in completed_orders)),
+            "total_cogs": round(sum(o["cogs"] for o in completed_orders)),
+            "platform_fee": round(sum(o["platform_fee"] for o in completed_orders)),
+            "shipping_fee_seller": round(sum(o["shipping_fee_seller"] for o in completed_orders)),
+            "affiliate_fee": round(sum(o["affiliate_fee"] for o in completed_orders)),
+            "total_fees": round(sum(o["total_fees"] for o in completed_orders)),
+            "true_net_profit": round(sum(o["net_profit"] for o in completed_orders)),
+            "warnings": out_warnings,
+        }
 
     @classmethod
     def commit_import(
@@ -412,6 +458,8 @@ class OmnichannelImportService:
 
         now = datetime.utcnow()
         imported_count = 0
+        concurrent_skipped = 0
+        committed_orders: List[Dict[str, Any]] = []
         created_products = 0
         created_customers = 0
 
@@ -442,111 +490,138 @@ class OmnichannelImportService:
                 customers_by_name[cust.name.lower()] = cust
                 created_customers += 1
 
-            order = Order(
-                workspace_id=ws_id,
-                customer_id=cust.id,
-                staff_id=current_user.id,
-                channel=o_data["channel"],
-                external_order_code=o_data["external_order_code"],
-                total_amount=o_data["total_amount"],
-                discount_amount=o_data["discount_amount"],
-                final_amount=o_data["final_amount"],
-                platform_fee=o_data["platform_fee"],
-                shipping_fee_seller=o_data["shipping_fee_seller"],
-                affiliate_fee=o_data["affiliate_fee"],
-                net_profit=o_data["net_profit"],
-                status=o_data["status"],
-                order_date=o_data["order_date"],
-                created_at=o_data["order_date"],
-                updated_at=now,
-            )
-            db.add(order)
-            db.flush()
+            # Savepoint per order: flush Order FIRST so concurrent duplicate (workspace_id, channel, external_order_code)
+            # raises IntegrityError BEFORE mutating stock, customer spending, or RevenueDaily.
+            nested = db.begin_nested()
+            try:
+                order = Order(
+                    workspace_id=ws_id,
+                    customer_id=cust.id,
+                    staff_id=current_user.id,
+                    channel=o_data["channel"],
+                    external_order_code=o_data["external_order_code"] or None,
+                    total_amount=o_data["total_amount"],
+                    discount_amount=o_data["discount_amount"],
+                    final_amount=o_data["final_amount"],
+                    platform_fee=o_data["platform_fee"],
+                    shipping_fee_seller=o_data["shipping_fee_seller"],
+                    affiliate_fee=o_data["affiliate_fee"],
+                    net_profit=o_data["net_profit"],
+                    status=o_data["status"],
+                    order_date=o_data["order_date"],
+                    created_at=o_data["order_date"],
+                    updated_at=now,
+                )
+                db.add(order)
+                db.flush()
+            except IntegrityError:
+                nested.rollback()
+                concurrent_skipped += 1
+                continue
 
-            for it in o_data["items"]:
-                sku = it["sku"]
-                prod = products_by_sku.get(sku)
-                if not prod:
-                    prod = Product(
-                        workspace_id=ws_id,
-                        category_id=default_cat.id,
-                        name=it["product_name"],
-                        sku=sku,
+            try:
+                for it in o_data["items"]:
+                    sku = it["sku"]
+                    prod = products_by_sku.get(sku)
+                    if not prod:
+                        prod = Product(
+                            workspace_id=ws_id,
+                            category_id=default_cat.id,
+                            name=it["product_name"],
+                            sku=sku,
+                            cost_price=it["cost_price"],
+                            base_price=it["unit_price"],
+                            current_price=it["unit_price"],
+                            stock_quantity=max(50, it["quantity"] * 5),
+                            reorder_level=20,
+                            status="Active",
+                            created_at=now,
+                            updated_at=now,
+                        )
+                        db.add(prod)
+                        db.flush()
+                        products_by_sku[sku] = prod
+                        created_products += 1
+
+                    db.add(OrderDetail(
+                        order_id=order.id,
+                        product_id=prod.id,
+                        quantity=it["quantity"],
+                        unit_price=it["unit_price"],
                         cost_price=it["cost_price"],
-                        base_price=it["unit_price"],
-                        current_price=it["unit_price"],
-                        stock_quantity=max(50, it["quantity"] * 5),
-                        reorder_level=20,
-                        status="Active",
-                        created_at=now,
-                        updated_at=now,
-                    )
-                    db.add(prod)
-                    db.flush()
-                    products_by_sku[sku] = prod
-                    created_products += 1
+                        discount_amount=it["discount_amount"],
+                        total=it["total"],
+                        profit=it["profit"],
+                    ))
 
-                db.add(OrderDetail(
+                    if order.status == "Completed":
+                        prod.stock_quantity = max(0, int(prod.stock_quantity or 0) - it["quantity"])
+                        db.add(InventoryTransaction(
+                            workspace_id=ws_id,
+                            product_id=prod.id,
+                            user_id=current_user.id,
+                            type="OUT",
+                            quantity=it["quantity"],
+                            reference_type="order",
+                            reference_id=order.id,
+                            note=f"Imported {order.channel} #{order.external_order_code}",
+                            created_at=o_data["order_date"],
+                        ))
+
+                db.add(Payment(
                     order_id=order.id,
-                    product_id=prod.id,
-                    quantity=it["quantity"],
-                    unit_price=it["unit_price"],
-                    cost_price=it["cost_price"],
-                    discount_amount=it["discount_amount"],
-                    total=it["total"],
-                    profit=it["profit"],
+                    payment_method=f"{order.channel} Settlement",
+                    amount=o_data["final_amount"],
+                    status="Paid" if order.status == "Completed" else ("Refunded" if order.status == "Refunded" else "Unpaid"),
+                    paid_at=o_data["order_date"] if order.status == "Completed" else None,
+                    created_at=o_data["order_date"],
                 ))
 
                 if order.status == "Completed":
-                    prod.stock_quantity = max(0, int(prod.stock_quantity or 0) - it["quantity"])
-                    db.add(InventoryTransaction(
-                        workspace_id=ws_id,
-                        product_id=prod.id,
-                        user_id=current_user.id,
-                        type="OUT",
-                        quantity=it["quantity"],
-                        reference_type="order",
-                        reference_id=order.id,
-                        note=f"Imported {order.channel} #{order.external_order_code}",
-                        created_at=o_data["order_date"],
-                    ))
+                    cust.total_spending = float(cust.total_spending or 0) + float(order.final_amount)
+                    cust.total_orders = int(cust.total_orders or 0) + 1
+                    if not cust.last_purchase_date or o_data["order_date"] > cust.last_purchase_date:
+                        cust.last_purchase_date = o_data["order_date"]
 
-            db.add(Payment(
-                order_id=order.id,
-                payment_method=f"{order.channel} Settlement",
-                amount=o_data["final_amount"],
-                status="Paid" if order.status == "Completed" else ("Refunded" if order.status == "Refunded" else "Unpaid"),
-                paid_at=o_data["order_date"] if order.status == "Completed" else None,
-                created_at=o_data["order_date"],
-            ))
+                    ord_day = o_data["order_date"].date()
+                    daily = db.query(RevenueDaily).filter(
+                        RevenueDaily.workspace_id == ws_id, RevenueDaily.date == ord_day
+                    ).first()
+                    if daily:
+                        daily.total_revenue = float(daily.total_revenue or 0) + float(order.final_amount)
+                        daily.total_profit = float(daily.total_profit or 0) + float(order.net_profit)
+                        daily.total_orders = int(daily.total_orders or 0) + 1
+                        daily.updated_at = now
+                    else:
+                        db.add(RevenueDaily(
+                            workspace_id=ws_id,
+                            date=ord_day,
+                            total_revenue=float(order.final_amount),
+                            total_profit=float(order.net_profit),
+                            total_orders=1,
+                            created_at=now,
+                            updated_at=now,
+                        ))
 
-            if order.status == "Completed":
-                cust.total_spending = float(cust.total_spending or 0) + float(order.final_amount)
-                cust.total_orders = int(cust.total_orders or 0) + 1
-                if not cust.last_purchase_date or o_data["order_date"] > cust.last_purchase_date:
-                    cust.last_purchase_date = o_data["order_date"]
+                nested.commit()
+                imported_count += 1
+                committed_orders.append(o_data)
+            except Exception:
+                nested.rollback()
+                raise
 
-                ord_day = o_data["order_date"].date()
-                daily = db.query(RevenueDaily).filter(
-                    RevenueDaily.workspace_id == ws_id, RevenueDaily.date == ord_day
-                ).first()
-                if daily:
-                    daily.total_revenue = float(daily.total_revenue or 0) + float(order.final_amount)
-                    daily.total_profit = float(daily.total_profit or 0) + float(order.net_profit)
-                    daily.total_orders = int(daily.total_orders or 0) + 1
-                    daily.updated_at = now
-                else:
-                    db.add(RevenueDaily(
-                        workspace_id=ws_id,
-                        date=ord_day,
-                        total_revenue=float(order.final_amount),
-                        total_profit=float(order.net_profit),
-                        total_orders=1,
-                        created_at=now,
-                        updated_at=now,
-                    ))
-
-            imported_count += 1
+        if concurrent_skipped > 0:
+            base_warnings = [w for w in summary["warnings"] if "non-completed order(s)" not in w]
+            summary = cls._build_financial_summary(
+                channel_name=summary["channel"],
+                filename=filename,
+                total_rows=summary["total_rows"],
+                unique_orders=summary["unique_orders"],
+                active_orders=committed_orders,
+                skipped_duplicates=summary["skipped_duplicates"] + concurrent_skipped,
+                error_rows=summary["error_rows"],
+                warnings=base_warnings,
+            )
 
         batch = ImportBatch(
             workspace_id=ws_id,

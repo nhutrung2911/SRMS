@@ -414,6 +414,22 @@ def ensure_schema_upgrades(target_engine=None, orphan_policy: Optional[str] = No
                 except Exception:
                     conn.rollback()
 
+        # Normalize empty external_order_code strings to NULL and enforce uq_orders_ws_channel_extcode
+        try:
+            conn.execute(text("UPDATE orders SET external_order_code = NULL WHERE external_order_code = ''"))
+            conn.commit()
+        except Exception:
+            conn.rollback()
+        if not any(uq.get("name") == "uq_orders_ws_channel_extcode" for uq in insp.get_unique_constraints("orders")):
+            try:
+                conn.execute(text(
+                    "ALTER TABLE orders ADD CONSTRAINT uq_orders_ws_channel_extcode "
+                    "UNIQUE (workspace_id, channel, external_order_code)"
+                ))
+                conn.commit()
+            except Exception:
+                conn.rollback()
+
         # RevenueDaily -> composite PK (workspace_id, date)
         # Note: On TiDB Cloud (clustered index tables), ALTER TABLE DROP PRIMARY KEY is unsupported
         # and requires a shadow-table create/copy/swap migration instead.

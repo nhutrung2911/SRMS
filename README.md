@@ -55,8 +55,8 @@ Real-time KPIs (Total Revenue, True Net Profit, Profit Margin %, Total Orders, A
 * **AI Business Copilot:** Floating natural-language assistant grounded in your live workspace database (powered by Google Gemini API when `GEMINI_API_KEY` is configured, with an intelligent deterministic local analytics fallback).
 * **Actionable AI Insights:** Auto-detects stockout risks, dead stock, bleeding SKUs, and at-risk VIP segments. Managers can **Apply** actions (e.g., safe repricing above cost floor, targeted retention vouchers) or **Dismiss** with full audit trails, then benchmark pre- vs. post-action revenue impact.
 
-### 🔮 Revenue Forecasting & Confidence Intervals
-Projects 7-day, 30-day, and next-month sales velocity using Simple Moving Average (SMA) and sample standard deviation ($\sigma$, with $N < 2$ safety guards) to render authentic 90% confidence intervals ($1.645\sigma$).
+### 🔮 Revenue Forecasting & Walk-Forward Prediction Bands
+Projects 7-day, 30-day, and next-month sales using a continuous zero-filled daily calendar series, Exponentially Weighted Moving Average (EWMA) with Day-of-Week seasonality, and 1-step-ahead walk-forward out-of-sample backtest RMSE (scaling cumulative period uncertainty with estimated lag-1 error autocorrelation).
 
 ### 👥 Customer Analytics & RFM Segmentation
 Clusters customers algorithmically via RFM scoring into *Champions, Loyal, Potential Loyalists, Recent, At Risk,* and *Lost* segments, with full order history timelines and VIP tracking.
